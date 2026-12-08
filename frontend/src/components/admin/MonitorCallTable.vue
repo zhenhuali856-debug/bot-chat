@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import {
+  ElButton,
   ElOption,
   ElPagination,
   ElSelect,
@@ -27,13 +28,28 @@ const props = defineProps({
     type: String,
     default: 'all'
   },
+  filterUserId: {
+    type: String,
+    default: ''
+  },
+  filterSessionId: {
+    type: String,
+    default: ''
+  },
   loading: {
     type: Boolean,
     default: false
   }
 })
 
-const emit = defineEmits(['update:statusFilter', 'update:modelFilter', 'filter-change', 'page-change'])
+const emit = defineEmits([
+  'update:statusFilter',
+  'update:modelFilter',
+  'filter-change',
+  'page-change',
+  'clear-drill-filter',
+  'export-csv'
+])
 
 const statusValue = computed({
   get: () => props.statusFilter,
@@ -67,7 +83,17 @@ const getStatusTagType = (status) => {
   <div class="panel mon-call-panel">
     <div class="panel-hd">
       <h3>调用明细</h3>
-      <span class="ph-sub">Element Plus 组件化呈现 · 分页与状态/模型筛选</span>
+      <span class="ph-sub">分页 · 可按状态 / 模型筛选 · 点排行联动</span>
+
+      <!-- 导出 CSV 按钮（本期前移新增，纯前端，不含金额） -->
+      <button
+        class="btn-csv-sm"
+        title="导出当前筛选结果为 CSV（不含金额，供自行按价核算）"
+        @click="emit('export-csv')"
+      >
+        <span>⬇ 导出 CSV</span>
+      </button>
+
       <span class="ph-right">GET /api/monitor/calls</span>
     </div>
 
@@ -102,6 +128,21 @@ const getStatusTagType = (status) => {
         />
       </el-select>
 
+      <!-- 下钻联动激活指示 Tag -->
+      <div v-if="filterUserId || filterSessionId" class="active-drill-tag">
+        <span class="adt-label">
+          正在按{{ filterUserId ? '用户' : '会话' }}下钻：
+          <code>{{ filterUserId || filterSessionId }}</code>
+        </span>
+        <button
+          class="adt-clear"
+          title="清除此下钻联动，恢复全局查看"
+          @click="emit('clear-drill-filter')"
+        >
+          ✕ 清除
+        </button>
+      </div>
+
       <span class="mon-tb-count">共 {{ callLogs.total || 0 }} 条</span>
     </div>
 
@@ -126,11 +167,20 @@ const getStatusTagType = (status) => {
           </template>
         </el-table-column>
 
-        <el-table-column prop="total_tokens" label="Token" min-width="95" align="right">
+        <!-- Token 列：Token=0 时明确标注「未取到用量」，不伪装成 0 消耗 (AC-2) -->
+        <el-table-column prop="total_tokens" label="Token" min-width="115" align="right">
           <template #default="{ row }">
-            <span class="mon-num font-semibold">
-              {{ row.total_tokens ? row.total_tokens.toLocaleString('en-US') : '0' }}
-            </span>
+            <span v-if="!row.total_tokens" class="tok-na">未取到用量</span>
+            <el-tooltip
+              v-else
+              :content="`输入: ${row.prompt_tokens || 0} · 输出: ${row.completion_tokens || 0}`"
+              placement="top"
+              :show-after="200"
+            >
+              <span class="mon-num font-semibold">
+                {{ row.total_tokens.toLocaleString('en-US') }}
+              </span>
+            </el-tooltip>
           </template>
         </el-table-column>
 
@@ -195,7 +245,7 @@ const getStatusTagType = (status) => {
 .panel-hd {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   margin-bottom: 14px;
 }
 
@@ -210,6 +260,26 @@ const getStatusTagType = (status) => {
   font-size: 11px;
   color: var(--text-muted, #64748b);
   margin-left: 2px;
+}
+
+.btn-csv-sm {
+  background: rgba(139, 92, 246, 0.14);
+  color: #c4b5fd;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(139, 92, 246, 0.38);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-csv-sm:hover {
+  background: rgba(139, 92, 246, 0.26);
+  border-color: rgba(139, 92, 246, 0.6);
 }
 
 .panel-hd .ph-right {
@@ -233,6 +303,38 @@ const getStatusTagType = (status) => {
 
 .filter-select {
   width: 130px;
+}
+
+.active-drill-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #93c5fd;
+}
+
+.active-drill-tag code {
+  color: #bfdbfe;
+  font-family: var(--font-mono, monospace);
+  font-size: 10.5px;
+}
+
+.adt-clear {
+  background: transparent;
+  border: none;
+  color: #f87171;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.adt-clear:hover {
+  text-decoration: underline;
 }
 
 .mon-tb-count {
@@ -266,6 +368,16 @@ const getStatusTagType = (status) => {
   color: var(--text-primary, #f8fafc);
 }
 
+.tok-na {
+  font-size: 10px;
+  color: var(--text-muted, #94a3b8);
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  padding: 1px 6px;
+  border-radius: 99px;
+  white-space: nowrap;
+}
+
 .mon-err-msg {
   font-family: var(--font-mono, monospace);
   font-size: 11px;
@@ -285,4 +397,3 @@ const getStatusTagType = (status) => {
   padding-top: 10px;
 }
 </style>
-

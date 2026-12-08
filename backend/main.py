@@ -4,7 +4,8 @@ from contextlib import asynccontextmanager
 import shutil
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.config import PORT, DB_PATH
+from app.config import PORT, DB_PATH, MONITOR_LOG_RETENTION_DAYS
+from app.core.memory import memory_manager
 from app.routers import (
     auth,
     chapters,
@@ -44,6 +45,14 @@ def auto_backup_database():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     auto_backup_database()
+    # 运营监控中心·迭代 2: 启动时按配置策略自动清理过期调用日志 (AC-8)
+    if MONITOR_LOG_RETENTION_DAYS > 0:
+        try:
+            res = memory_manager.cleanup_logs(MONITOR_LOG_RETENTION_DAYS)
+            if res.get("deleted", 0) > 0:
+                print(f"[Monitor Cleanup] 启动自动清理完成: 删除了 {res['deleted']} 条 {res['cutoff_date']} 前的旧日志")
+        except Exception as e:
+            print(f"[Monitor Cleanup] 启动自动清理日志异常: {e}")
     yield
 
 

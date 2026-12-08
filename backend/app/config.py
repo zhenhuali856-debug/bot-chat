@@ -26,6 +26,9 @@ PORT = int(os.environ.get("PORT", 8000))
 # 数据库存储路径
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "chat_memory.db")
 
+# 运营监控中心·迭代 2: 日志自动保留天数（默认 90 天，0 表示关闭自动清理）
+MONITOR_LOG_RETENTION_DAYS = int(os.environ.get("MONITOR_LOG_RETENTION_DAYS", "90"))
+
 AVAILABLE_MODELS: List[Dict[str, Any]] = [
     {
         "id": "deepseek-chat",

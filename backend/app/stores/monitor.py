@@ -205,11 +205,18 @@ class MonitorStore(BaseStore):
             rows = cursor.fetchall()
 
         total_sum = sum(int(r["call_count"] or 0) for r in rows)
+        total_tokens_sum = sum(int(r["total_tokens"] or 0) for r in rows)
         result: List[Dict[str, Any]] = []
 
         for r in rows:
             count = int(r["call_count"] or 0)
-            pct = round(count / total_sum * 100, 1) if total_sum > 0 else 0.0
+            tokens = int(r["total_tokens"] or 0)
+            call_pct = round(count / total_sum * 100, 1) if total_sum > 0 else 0.0
+            token_pct = (
+                round(tokens / total_tokens_sum * 100, 1)
+                if total_tokens_sum > 0
+                else 0.0
+            )
             model_name = r["model"] or "unknown"
             color = MODEL_COLOR_MAP.get(model_name, DEFAULT_MODEL_COLOR)
             result.append(
@@ -217,14 +224,345 @@ class MonitorStore(BaseStore):
                     "model": model_name,
                     "provider": r["provider"] or "unknown",
                     "call_count": count,
-                    "total_tokens": int(r["total_tokens"] or 0),
+                    "total_tokens": tokens,
                     "avg_duration_ms": int(round(r["avg_duration_ms"] or 0)),
-                    "percent": pct,
+                    "percent": token_pct,  # 默认按 Token 占比
+                    "token_percent": token_pct,
+                    "call_percent": call_pct,
                     "color": color,
                 }
             )
 
         return result
+
+    def get_token_summary(
+        self,
+        range_type: str = "7d",
+        user_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """获取 Token 用量总览（按输入 Prompt / 输出 Completion / Total 聚合，无金额）"""
+        days = 30 if range_type == "30d" else 7
+        now = time.time()
+        since_time = now - days * 86400
+
+        where_clauses = ["created_at >= ?"]
+        params: List[Any] = [since_time]
+
+        if user_id:
+            where_clauses.append("user_id = ?")
+            params.append(user_id)
+
+        where_sql = "WHERE " + " AND ".join(where_clauses)
+
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                f"""
+                SELECT
+                    COALESCE(SUM(prompt_tokens), 0) AS total_prompt,
+                    COALESCE(SUM(completion_tokens), 0) AS total_completion,
+                    COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                    COUNT(*) AS total_calls
+                FROM api_call_logs
+                {where_sql}
+                """,
+                tuple(params),
+            )
+            row = cursor.fetchone()
+            total_prompt = int(row["total_prompt"] or 0)
+            total_completion = int(row["total_completion"] or 0)
+            total_tokens = int(row["total_tokens"] or 0)
+            total_calls = int(row["total_calls"] or 0)
+
+            cursor.execute(
+                f"""
+                SELECT
+                    model,
+                    provider,
+                    COUNT(*) AS calls,
+                    COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                    COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+                    COALESCE(SUM(total_tokens), 0) AS total_tokens
+                FROM api_call_logs
+                {where_sql}
+                GROUP BY model
+                ORDER BY total_tokens DESC
+                """,
+                tuple(params),
+            )
+            model_rows = cursor.fetchall()
+
+        by_model = []
+        for mr in model_rows:
+            mtok = int(mr["total_tokens"] or 0)
+            pct = round(mtok / total_tokens * 100, 1) if total_tokens > 0 else 0.0
+            by_model.append(
+                {
+                    "model": mr["model"],
+                    "provider": mr["provider"] or "unknown",
+                    "calls": int(mr["calls"] or 0),
+                    "prompt_tokens": int(mr["prompt_tokens"] or 0),
+                    "completion_tokens": int(mr["completion_tokens"] or 0),
+                    "total_tokens": mtok,
+                    "percent": pct,
+                }
+            )
+
+        return {
+            "scope": "mine" if user_id else "all",
+            "range": range_type,
+            "total_tokens": total_tokens,
+            "prompt_tokens": total_prompt,
+            "completion_tokens": total_completion,
+            "total_calls": total_calls,
+            "by_model": by_model,
+        }
+
+    def get_slow_calls(
+        self,
+        range_type: str = "7d",
+        threshold_ms: int = 3000,
+        limit: int = 20,
+        user_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """获取慢调用排行列表（按 duration_ms 降序，超阈值标红）"""
+        days = 30 if range_type == "30d" else 7
+        now = time.time()
+        since_time = now - days * 86400
+        limit = min(50, max(1, int(limit)))
+
+        where_clauses = ["created_at >= ?"]
+        params: List[Any] = [since_time]
+
+        if user_id:
+            where_clauses.append("user_id = ?")
+            params.append(user_id)
+
+        where_sql = "WHERE " + " AND ".join(where_clauses)
+
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                f"""
+                SELECT
+                    id, user_id, session_id, model, provider,
+                    prompt_tokens, completion_tokens, total_tokens,
+                    duration_ms, status, error_msg, created_at
+                FROM api_call_logs
+                {where_sql}
+                ORDER BY duration_ms DESC
+                LIMIT ?
+                """,
+                tuple(params + [limit]),
+            )
+            rows = cursor.fetchall()
+
+        items = []
+        for idx, r in enumerate(rows):
+            created_ts = float(r["created_at"])
+            dt = datetime.datetime.fromtimestamp(created_ts)
+            dur = int(r["duration_ms"] or 0)
+            items.append(
+                {
+                    "rank": idx + 1,
+                    "id": r["id"],
+                    "session_id": r["session_id"] or "",
+                    "user_id": r["user_id"] or "",
+                    "model": r["model"],
+                    "provider": r["provider"],
+                    "duration_ms": dur,
+                    "prompt_tokens": int(r["prompt_tokens"] or 0),
+                    "completion_tokens": int(r["completion_tokens"] or 0),
+                    "total_tokens": int(r["total_tokens"] or 0),
+                    "status": r["status"],
+                    "error_msg": r["error_msg"] or "",
+                    "created_at": created_ts,
+                    "time_str": dt.strftime("%m-%d %H:%M:%S"),
+                    "is_slow": dur > threshold_ms,
+                }
+            )
+
+        return {
+            "scope": "mine" if user_id else "all",
+            "range": range_type,
+            "threshold_ms": threshold_ms,
+            "count": len(items),
+            "items": items,
+        }
+
+    def get_user_breakdown(
+        self,
+        range_type: str = "7d",
+        limit: int = 20,
+        user_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """获取用户维度下钻聚合排行（按总 Token 降序，仅调用数与 Token，无成本）"""
+        days = 30 if range_type == "30d" else 7
+        now = time.time()
+        since_time = now - days * 86400
+        limit = min(50, max(1, int(limit)))
+
+        where_clauses = ["c.created_at >= ?"]
+        params: List[Any] = [since_time]
+
+        if user_id:
+            where_clauses.append("c.user_id = ?")
+            params.append(user_id)
+
+        where_sql = "WHERE " + " AND ".join(where_clauses)
+
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                f"""
+                SELECT
+                    c.user_id,
+                    COALESCE(u.display_name, u.username, c.user_id) AS display_name,
+                    u.username,
+                    COUNT(*) AS calls,
+                    COALESCE(SUM(c.prompt_tokens), 0) AS prompt_tokens,
+                    COALESCE(SUM(c.completion_tokens), 0) AS completion_tokens,
+                    COALESCE(SUM(c.total_tokens), 0) AS total_tokens
+                FROM api_call_logs c
+                LEFT JOIN users u ON c.user_id = u.id
+                {where_sql}
+                GROUP BY c.user_id
+                ORDER BY total_tokens DESC, calls DESC
+                LIMIT ?
+                """,
+                tuple(params + [limit]),
+            )
+            rows = cursor.fetchall()
+
+        max_calls = max((int(r["calls"] or 0) for r in rows), default=1)
+        max_tokens = max((int(r["total_tokens"] or 0) for r in rows), default=1)
+
+        users_list = []
+        for idx, r in enumerate(rows):
+            calls_cnt = int(r["calls"] or 0)
+            tok_cnt = int(r["total_tokens"] or 0)
+            users_list.append(
+                {
+                    "rank": idx + 1,
+                    "user_id": r["user_id"] or "",
+                    "name": r["display_name"] or r["username"] or "未知用户",
+                    "username": r["username"] or "",
+                    "calls": calls_cnt,
+                    "prompt_tokens": int(r["prompt_tokens"] or 0),
+                    "completion_tokens": int(r["completion_tokens"] or 0),
+                    "total_tokens": tok_cnt,
+                    "call_ratio": round(calls_cnt / max_calls * 100, 1),
+                    "token_ratio": round(tok_cnt / max_tokens * 100, 1),
+                }
+            )
+
+        return {
+            "scope": "mine" if user_id else "all",
+            "range": range_type,
+            "users": users_list,
+        }
+
+    def get_session_breakdown(
+        self,
+        range_type: str = "7d",
+        limit: int = 20,
+        user_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """获取会话维度下钻聚合排行（展示会话标题与作品名，按 Token 降序）"""
+        days = 30 if range_type == "30d" else 7
+        now = time.time()
+        since_time = now - days * 86400
+        limit = min(50, max(1, int(limit)))
+
+        where_clauses = ["c.created_at >= ?"]
+        params: List[Any] = [since_time]
+
+        if user_id:
+            where_clauses.append("c.user_id = ?")
+            params.append(user_id)
+
+        where_sql = "WHERE " + " AND ".join(where_clauses)
+
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                f"""
+                SELECT
+                    c.session_id,
+                    COALESCE(s.title, '未命名会话') AS session_title,
+                    COALESCE(w.title, '独立会话') AS work_title,
+                    c.user_id,
+                    COUNT(*) AS calls,
+                    COALESCE(SUM(c.prompt_tokens), 0) AS prompt_tokens,
+                    COALESCE(SUM(c.completion_tokens), 0) AS completion_tokens,
+                    COALESCE(SUM(c.total_tokens), 0) AS total_tokens
+                FROM api_call_logs c
+                LEFT JOIN sessions s ON c.session_id = s.id
+                LEFT JOIN works w ON s.work_id = w.id
+                {where_sql}
+                GROUP BY c.session_id
+                ORDER BY total_tokens DESC, calls DESC
+                LIMIT ?
+                """,
+                tuple(params + [limit]),
+            )
+            rows = cursor.fetchall()
+
+        max_tokens = max((int(r["total_tokens"] or 0) for r in rows), default=1)
+        sessions_list = []
+        for idx, r in enumerate(rows):
+            tok_cnt = int(r["total_tokens"] or 0)
+            sessions_list.append(
+                {
+                    "rank": idx + 1,
+                    "session_id": r["session_id"] or "",
+                    "title": r["session_title"],
+                    "work_title": r["work_title"],
+                    "user_id": r["user_id"] or "",
+                    "calls": int(r["calls"] or 0),
+                    "prompt_tokens": int(r["prompt_tokens"] or 0),
+                    "completion_tokens": int(r["completion_tokens"] or 0),
+                    "total_tokens": tok_cnt,
+                    "token_ratio": round(tok_cnt / max_tokens * 100, 1),
+                }
+            )
+
+        return {
+            "scope": "mine" if user_id else "all",
+            "range": range_type,
+            "sessions": sessions_list,
+        }
+
+    def cleanup_logs(self, retention_days: int = 90) -> Dict[str, Any]:
+        """按照保留策略清理旧日志（0 = 关闭，>0 = 删除 N 天前记录）"""
+        if retention_days <= 0:
+            return {
+                "deleted": 0,
+                "cutoff_date": None,
+                "retention_days": 0,
+                "message": "已关闭自动清理，未删除任何记录",
+            }
+
+        now = time.time()
+        cutoff_ts = now - retention_days * 86400
+        cutoff_dt = datetime.datetime.fromtimestamp(cutoff_ts)
+        cutoff_date_str = cutoff_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM api_call_logs WHERE created_at < ?",
+                (cutoff_ts,),
+            )
+            deleted = cursor.rowcount
+            conn.commit()
+
+        return {
+            "deleted": max(0, deleted),
+            "cutoff_date": cutoff_date_str,
+            "retention_days": retention_days,
+            "message": f"成功清理 {deleted} 条过期调用日志（保留最近 {retention_days} 天）",
+        }
 
     def get_monitor_calls(
         self,
@@ -233,8 +571,9 @@ class MonitorStore(BaseStore):
         status: Optional[str] = None,
         model: Optional[str] = None,
         user_id: Optional[str] = None,
+        session_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """获取调用流水明细列表（支持按状态/模型/用户筛选与分页）"""
+        """获取调用流水明细列表（支持按状态/模型/用户/会话筛选与分页）"""
         page = max(1, int(page))
         size = min(100, max(1, int(size)))
         offset = (page - 1) * size
@@ -245,6 +584,10 @@ class MonitorStore(BaseStore):
         if user_id:
             where_clauses.append("user_id = ?")
             params.append(user_id)
+
+        if session_id:
+            where_clauses.append("session_id = ?")
+            params.append(session_id)
 
         if status and status != "all":
             where_clauses.append("status = ?")

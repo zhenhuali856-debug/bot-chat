@@ -37,7 +37,8 @@ import {
   ElRadioGroup,
   ElMessage,
   ElMessageBox,
-  ElNotification
+  ElNotification,
+  ElLoading
 } from 'element-plus'
 
 // 按需引入用到的图标
@@ -161,6 +162,9 @@ export function setupElementPlus(app) {
   for (const [key, icon] of Object.entries(icons)) {
     app.component(key, icon)
   }
+
+  // 注册 v-loading 指令
+  app.use(ElLoading)
 }
 
 // 导出组件、反馈 API 及图标对象，供业务按需直接解构引用
@@ -199,6 +203,7 @@ export {
   ElMessage,
   ElMessageBox,
   ElNotification,
+  ElLoading,
   Plus,
   ChatDotRound,
   Delete,

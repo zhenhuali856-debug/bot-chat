@@ -51,6 +51,26 @@ AVAILABLE_MODELS: List[Dict[str, Any]] = [
         "description": "智谱新一代高智能旗舰模型，擅长复杂推理、长文本理解与高阶任务",
     },
     {
+        "id": "gemini-4-hydrogen",
+        "name": "Gemini 4 Hydrogen (极速轻量)",
+        "description": "Google Gemini 4 系列轻量极速模型，响应迅速，适合日常灵感发散与快速润色",
+    },
+    {
+        "id": "gemini-4-neon",
+        "name": "Gemini 4 Neon (均衡主力)",
+        "description": "Google Gemini 4 系列均衡主力模型，兼顾创作质量与响应速度，适合长篇创作与多轮对话",
+    },
+    {
+        "id": "gemini-4-argon",
+        "name": "Gemini 4 Argon (高阶推理)",
+        "description": "Google Gemini 4 系列高阶推理模型，擅长复杂剧情推演、逻辑设计及长篇结构打磨",
+    },
+    {
+        "id": "gemini-4-carbon",
+        "name": "Gemini 4 Carbon (旗舰推理)",
+        "description": "Google Gemini 4 系列最强旗舰模型，具备深度推理能力，适合高难度设定与复杂任务",
+    },
+    {
         "id": "gemini-3.8-flash",
         "name": "Gemini 3.8 Flash (均衡旗舰 / 1M上下文)",
         "description": "Google 最新均衡性能模型，支持 1M 超长上下文，适合长篇创作、设定梳理与多轮构思",

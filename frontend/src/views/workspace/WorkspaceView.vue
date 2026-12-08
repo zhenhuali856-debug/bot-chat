@@ -914,6 +914,21 @@ const autoSaveToChapter = async (fullText, msgIndex) => {
 // ==========================================
 // 消息发送与流式响应 (SSE)
 // ==========================================
+const formatModelErrorReply = (rawError) => {
+  const errStr = String(rawError || '未知错误')
+  let friendly = '当前模型服务暂时无法响应，请稍后重试或切换其他可用模型。'
+  if (errStr.includes('429')) {
+    friendly = '当前模型请求过于频繁或未开通调用配额（429），请稍后再试或切换其他模型（如 `gemini-3.5-flash-lite`、`deepseek-chat`）。'
+  } else if (errStr.includes('503') || errStr.includes('502') || errStr.includes('504')) {
+    friendly = '当前模型上游服务高负载或暂不可用（50x），请稍后再试或切换其他模型。'
+  } else if (errStr.includes('404')) {
+    friendly = '当前模型暂不可用或未找到对应接口（404），请切换其他模型。'
+  } else if (errStr.includes('401') || errStr.includes('403')) {
+    friendly = '模型 API 密钥无效或权限不足（401/403），请检查后端 `.env` 配置。'
+  }
+  return `\n\n> ⚠️ **模型回复异常**：${friendly}\n> \n> 详情：\`${errStr}\``
+}
+
 const syncCurrentMessages = async () => {
   if (!currentSessionId.value) return
   try {
@@ -978,6 +993,7 @@ const sendMessage = async () => {
     const decoder = new TextDecoder('utf-8')
     let buffer = ''
 
+    let hasStreamError = false
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
@@ -999,7 +1015,9 @@ const sendMessage = async () => {
             currentSessionId.value = parsed.session_id
           }
           if (parsed.error) {
-            messages.value[assistantMsgIndex].content += `\n\n> ⚠️ **错误**: ${parsed.error}`
+            hasStreamError = true
+            messages.value[assistantMsgIndex].content += formatModelErrorReply(parsed.error)
+            ElMessage.error(`模型调用失败: ${parsed.error}`)
           }
           if (parsed.reasoning_content) {
             messages.value[assistantMsgIndex].reasoning += parsed.reasoning_content
@@ -1015,7 +1033,9 @@ const sendMessage = async () => {
     }
 
     fetchSessions(false)
-    await syncCurrentMessages()
+    if (!hasStreamError) {
+      await syncCurrentMessages()
+    }
 
     // 🌟 核心：如果是创作模式触发的生成，自动将该生成内容创建并存入作品章节列表！
     if (isCreativeModeAutoSave.value) {
@@ -1028,7 +1048,8 @@ const sendMessage = async () => {
 
   } catch (err) {
     if (err.name !== 'AbortError') {
-      messages.value[assistantMsgIndex].content += `\n\n> ⚠️ **异常**: ${err.message}`
+      messages.value[assistantMsgIndex].content += formatModelErrorReply(err.message)
+      ElMessage.error(`模型调用异常: ${err.message}`)
     }
   } finally {
     isCreativeModeAutoSave.value = false
@@ -1187,6 +1208,7 @@ const regenerateMessage = async (msg, index) => {
     const decoder = new TextDecoder('utf-8')
     let buffer = ''
 
+    let hasStreamError = false
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
@@ -1208,7 +1230,9 @@ const regenerateMessage = async (msg, index) => {
             currentSessionId.value = parsed.session_id
           }
           if (parsed.error) {
-            messages.value[targetIndex].content += `\n\n> ⚠️ **错误**: ${parsed.error}`
+            hasStreamError = true
+            messages.value[targetIndex].content += formatModelErrorReply(parsed.error)
+            ElMessage.error(`模型调用失败: ${parsed.error}`)
           }
           if (parsed.reasoning_content) {
             messages.value[targetIndex].reasoning += parsed.reasoning_content
@@ -1224,11 +1248,14 @@ const regenerateMessage = async (msg, index) => {
     }
 
     fetchSessions(false)
-    await syncCurrentMessages()
+    if (!hasStreamError) {
+      await syncCurrentMessages()
+    }
 
   } catch (err) {
     if (err.name !== 'AbortError') {
-      messages.value[targetIndex].content += `\n\n> ⚠️ **异常**: ${err.message}`
+      messages.value[targetIndex].content += formatModelErrorReply(err.message)
+      ElMessage.error(`模型调用异常: ${err.message}`)
     }
   } finally {
     isLoading.value = false

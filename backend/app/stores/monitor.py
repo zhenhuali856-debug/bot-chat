@@ -9,6 +9,11 @@ MODEL_COLOR_MAP = {
     "deepseek-reasoner": "linear-gradient(135deg,#6366f1,#a855f7)",
     "glm-4-flash": "linear-gradient(135deg,#10b981,#059669)",
     "glm-4": "linear-gradient(135deg,#059669,#047857)",
+    "gemini-4-hydrogen": "linear-gradient(135deg,#38bdf8,#0284c7)",
+    "gemini-4-neon": "linear-gradient(135deg,#2dd4bf,#0d9488)",
+    "gemini-4-argon": "linear-gradient(135deg,#fb923c,#ea580c)",
+    "gemini-4-carbon": "linear-gradient(135deg,#f43f5e,#e11d48)",
+    "gemini-3.8-flash": "linear-gradient(135deg,#f59e0b,#d97706)",
     "gemini-2.5": "linear-gradient(135deg,#f59e0b,#d97706)",
     "gemini-2.0-flash": "linear-gradient(135deg,#fbbf24,#f59e0b)",
 }

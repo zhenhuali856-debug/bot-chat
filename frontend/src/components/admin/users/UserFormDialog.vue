@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { reactive, ref, watch } from 'vue'
 import {
   ElButton,
@@ -8,7 +8,7 @@ import {
   ElInput,
   ElOption,
   ElSelect
-} from '../../plugins/element'
+} from '../../../plugins/element'
 
 const props = defineProps({
   visible: {

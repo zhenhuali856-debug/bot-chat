@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   cleanupLogs,
   exportCallsCsv,
@@ -14,15 +15,15 @@ import {
   getUserBreakdown,
   updateAlertConfig
 } from '../../api/monitor'
-import MonitorAlertBanner from '../../components/admin/MonitorAlertBanner.vue'
-import MonitorAlertConfigDialog from '../../components/admin/MonitorAlertConfigDialog.vue'
-import MonitorCallTable from '../../components/admin/MonitorCallTable.vue'
-import MonitorCleanupDialog from '../../components/admin/MonitorCleanupDialog.vue'
-import MonitorDrilldownPanel from '../../components/admin/MonitorDrilldownPanel.vue'
-import MonitorHealthLight from '../../components/admin/MonitorHealthLight.vue'
-import MonitorModelDistribution from '../../components/admin/MonitorModelDistribution.vue'
-import MonitorStatCards from '../../components/admin/MonitorStatCards.vue'
-import MonitorTrendChart from '../../components/admin/MonitorTrendChart.vue'
+import MonitorAlertBanner from '../../components/admin/monitor/MonitorAlertBanner.vue'
+import MonitorAlertConfigDialog from '../../components/admin/monitor/MonitorAlertConfigDialog.vue'
+import MonitorCallTable from '../../components/admin/monitor/MonitorCallTable.vue'
+import MonitorCleanupDialog from '../../components/admin/monitor/MonitorCleanupDialog.vue'
+import MonitorDrilldownPanel from '../../components/admin/monitor/MonitorDrilldownPanel.vue'
+import MonitorHealthLight from '../../components/admin/monitor/MonitorHealthLight.vue'
+import MonitorModelDistribution from '../../components/admin/monitor/MonitorModelDistribution.vue'
+import MonitorStatCards from '../../components/admin/monitor/MonitorStatCards.vue'
+import MonitorTrendChart from '../../components/admin/monitor/MonitorTrendChart.vue'
 import { ElMessage } from '../../plugins/element'
 import { useAuthStore } from '../../stores/auth'
 
@@ -35,7 +36,20 @@ const props = defineProps({
 
 const { isAdmin } = useAuthStore()
 
+const route = useRoute()
+const router = useRouter()
+
 // 状态筛选与控制
+const activeSubTab = computed({
+  get: () => {
+    const t = route.query.tab
+    if (t === 'drilldown' || t === 'calls') return t
+    return 'overview'
+  },
+  set: (tab) => {
+    router.replace({ query: { ...route.query, tab } })
+  }
+})
 const rangeType = ref('7d') // '7d' | '30d'
 const scopeType = ref(isAdmin.value ? 'all' : 'mine') // 'all' | 'mine'
 const filterStatus = ref('all')
@@ -308,12 +322,14 @@ const handleSelectUser = (userId) => {
   filterUserId.value = filterUserId.value === userId ? '' : userId
   filterSessionId.value = ''
   currentPage.value = 1
+  activeSubTab.value = 'calls'
   loadCalls()
 }
 
 const handleSelectSession = (sessionId) => {
   filterSessionId.value = filterSessionId.value === sessionId ? '' : sessionId
   currentPage.value = 1
+  activeSubTab.value = 'calls'
   loadCalls()
 }
 
@@ -362,10 +378,12 @@ const handleSelectAlert = (alert) => {
   if (alert?.type === 'error_rate') {
     filterStatus.value = 'error'
     currentPage.value = 1
+    activeSubTab.value = 'calls'
     loadCalls()
     ElMessage.info('已为您筛选 error 状态调用明细')
   } else if (alert?.type === 'duration_ms') {
-    ElMessage.info('请在下方「下钻分析 · 慢调用排行」查看高耗时请求')
+    activeSubTab.value = 'drilldown'
+    ElMessage.info('已为您切换至「下钻分析 · 慢调用排行」')
   }
 }
 
@@ -505,7 +523,7 @@ onMounted(() => {
     </div>
 
     <!-- -1. 迭代4：健康状态灯详情条 -->
-    <div class="mon-health-row">
+    <div class="mon-subbar">
       <MonitorHealthLight
         :alerts="overviewData.alerts || []"
         :total-calls="overviewData.total_calls || 0"
@@ -516,7 +534,9 @@ onMounted(() => {
       />
     </div>
 
-    <!-- 0. 迭代3：阈值告警横幅（仅 admin 全站视图且有超标项时展示） -->
+    <!-- Tab 1：概览与趋势 -->
+    <div v-show="activeSubTab === 'overview'" class="mon-tab-pane">
+      <!-- 0. 迭代3：阈值告警横幅（仅 admin 全站视图且有超标项时展示） -->
     <MonitorAlertBanner
       v-if="isAdmin && scopeType === 'all'"
       :alerts="overviewData.alerts || []"
@@ -538,10 +558,12 @@ onMounted(() => {
         :models="modelDistribution"
         :scope-label="modelScopeLabel"
       />
+      </div>
     </div>
 
-    <!-- 2.5 多维下钻分析面板 (慢调用 / 用户 / 会话) -->
-    <MonitorDrilldownPanel
+    <!-- Tab 2：多维下钻分析 (慢调用 / 用户 / 会话) -->
+    <div v-show="activeSubTab === 'drilldown'" class="mon-tab-pane">
+      <MonitorDrilldownPanel
       :slow-calls="slowCallsData"
       :user-breakdown="userBreakdownData"
       :session-breakdown="sessionBreakdownData"
@@ -552,10 +574,12 @@ onMounted(() => {
       :loading="drillLoading"
       @select-user="handleSelectUser"
       @select-session="handleSelectSession"
-    />
+      />
+    </div>
 
-    <!-- 3. 底部流水表格组件 (Element Plus el-table + el-pagination) -->
-    <MonitorCallTable
+    <!-- Tab 3：底部流水表格组件 -->
+    <div v-show="activeSubTab === 'calls'" class="mon-tab-pane">
+      <MonitorCallTable
       v-model:status-filter="filterStatus"
       v-model:model-filter="filterModel"
       :call-logs="callLogs"
@@ -568,6 +592,8 @@ onMounted(() => {
       @clear-drill-filter="handleClearDrillFilter"
       @export-csv="handleExportCsv"
     />
+
+    </div>
 
     <!-- 日志清理二次确认弹窗 -->
     <MonitorCleanupDialog
@@ -729,9 +755,60 @@ onMounted(() => {
   }
 }
 
-.mon-health-row {
+.mon-subbar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mon-subtabs {
+  display: inline-flex;
+  padding: 4px;
+  background: var(--bg-secondary, #1e293b);
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+  border-radius: 10px;
+  gap: 4px;
+}
+
+.mon-subtabs button {
+  position: relative;
+  background: transparent;
+  border: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary, #94a3b8);
+  padding: 6px 14px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mon-subtabs button:hover {
+  color: var(--text-primary, #f8fafc);
+}
+
+.mon-subtabs button.active {
+  background: var(--accent-gradient, linear-gradient(135deg, #3b82f6, #8b5cf6));
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(59, 130, 246, 0.25);
+}
+
+.subtab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f59e0b;
+}
+
+.mon-tab-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .mon-chart-grid {
@@ -741,9 +818,60 @@ onMounted(() => {
 }
 
 @media (max-width: 1000px) {
-  .mon-health-row {
+  .mon-subbar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mon-subtabs {
+  display: inline-flex;
+  padding: 4px;
+  background: var(--bg-secondary, #1e293b);
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+  border-radius: 10px;
+  gap: 4px;
+}
+
+.mon-subtabs button {
+  position: relative;
+  background: transparent;
+  border: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary, #94a3b8);
+  padding: 6px 14px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mon-subtabs button:hover {
+  color: var(--text-primary, #f8fafc);
+}
+
+.mon-subtabs button.active {
+  background: var(--accent-gradient, linear-gradient(135deg, #3b82f6, #8b5cf6));
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(59, 130, 246, 0.25);
+}
+
+.subtab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f59e0b;
+}
+
+.mon-tab-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .mon-chart-grid {

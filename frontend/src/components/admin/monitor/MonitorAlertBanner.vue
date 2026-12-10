@@ -1,6 +1,6 @@
-<script setup>
+﻿<script setup>
 import { ref } from 'vue'
-import { ElTable, ElTableColumn, ElTag } from '../../plugins/element'
+import { ElTable, ElTableColumn, ElTag } from '../../../plugins/element'
 
 const props = defineProps({
   alerts: {

@@ -1,10 +1,10 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import * as api from '../../api'
-import DashboardGenreChart from '../../components/admin/DashboardGenreChart.vue'
-import DashboardStatCards from '../../components/admin/DashboardStatCards.vue'
-import DashboardTrendChart from '../../components/admin/DashboardTrendChart.vue'
-import DashboardWorkProgress from '../../components/admin/DashboardWorkProgress.vue'
+import DashboardGenreChart from '../../components/admin/dashboard/DashboardGenreChart.vue'
+import DashboardStatCards from '../../components/admin/dashboard/DashboardStatCards.vue'
+import DashboardTrendChart from '../../components/admin/dashboard/DashboardTrendChart.vue'
+import DashboardWorkProgress from '../../components/admin/dashboard/DashboardWorkProgress.vue'
 import { ElMessage } from '../../plugins/element'
 
 const props = defineProps({

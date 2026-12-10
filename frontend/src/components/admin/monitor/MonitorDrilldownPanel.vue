@@ -1,11 +1,12 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import {
+  ElPagination,
   ElTable,
   ElTableColumn,
   ElTag,
   ElTooltip
-} from '../../plugins/element'
+} from '../../../plugins/element'
 
 const props = defineProps({
   slowCalls: {
@@ -45,6 +46,23 @@ const props = defineProps({
 const emit = defineEmits(['tab-change', 'select-user', 'select-session'])
 
 const activeTab = ref('slow') // 'slow' | 'user' | 'session'
+const currentPage = ref(1)
+const pageSize = ref(10)
+
+const currentListTotal = computed(() => {
+  if (activeTab.value === 'slow') return (props.slowCalls || []).length
+  if (activeTab.value === 'user') return (props.userBreakdown || []).length
+  return (props.sessionBreakdown || []).length
+})
+
+const slicePage = (list) => {
+  const start = (currentPage.value - 1) * pageSize.value
+  return (list || []).slice(start, start + pageSize.value)
+}
+
+const pagedSlowCalls = computed(() => slicePage(props.slowCalls))
+const pagedUserBreakdown = computed(() => slicePage(props.userBreakdown))
+const pagedSessionBreakdown = computed(() => slicePage(props.sessionBreakdown))
 
 const currentSourceUrl = computed(() => {
   if (activeTab.value === 'slow') return 'GET /api/monitor/slow-calls'
@@ -64,6 +82,7 @@ const footNote = computed(() => {
 
 const handleSwitchTab = (tab) => {
   activeTab.value = tab
+  currentPage.value = 1
   emit('tab-change', tab)
 }
 
@@ -135,7 +154,7 @@ const getStatusTagType = (status) => {
       <el-table
         v-if="activeTab === 'slow'"
         v-loading="loading"
-        :data="slowCalls"
+        :data="pagedSlowCalls"
         style="width: 100%"
         size="small"
         class="custom-el-table drill-table"
@@ -197,7 +216,7 @@ const getStatusTagType = (status) => {
       <el-table
         v-else-if="activeTab === 'user'"
         v-loading="loading"
-        :data="userBreakdown"
+        :data="pagedUserBreakdown"
         style="width: 100%"
         size="small"
         class="custom-el-table drill-table"
@@ -250,7 +269,7 @@ const getStatusTagType = (status) => {
       <el-table
         v-else
         v-loading="loading"
-        :data="sessionBreakdown"
+        :data="pagedSessionBreakdown"
         style="width: 100%"
         size="small"
         class="custom-el-table drill-table"
@@ -296,6 +315,18 @@ const getStatusTagType = (status) => {
           </template>
         </el-table-column>
       </el-table>
+    </div>
+
+    <!-- 分页器 -->
+    <div v-if="currentListTotal > pageSize" class="drill-pager">
+      <el-pagination
+        v-model:current-page="currentPage"
+        :page-size="pageSize"
+        :total="currentListTotal"
+        layout="total, prev, pager, next"
+        size="small"
+        background
+      />
     </div>
 
     <!-- 底部数据源与说明 -->
@@ -528,6 +559,12 @@ const getStatusTagType = (status) => {
   color: var(--text-muted, #94a3b8);
   width: 32px;
   text-align: right;
+}
+
+.drill-pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
 }
 
 .mon-model-foot {

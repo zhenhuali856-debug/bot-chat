@@ -14,6 +14,16 @@ const activeSubPage = computed(() => {
   return 'dash'
 })
 
+const activeMonitorTab = computed(() => {
+  const t = route.query.tab
+  if (t === 'drilldown' || t === 'calls') return t
+  return 'overview'
+})
+
+const switchMonitorTab = (tab) => {
+  router.push({ path: '/admin/monitor', query: { tab } })
+}
+
 const switchPage = (page) => {
   if (page === 'user' && !isAdmin.value) {
     ElMessage.warning('权限不足：仅管理员可访问用户管理')
@@ -61,6 +71,33 @@ watch(isAdmin, (val) => {
         >
           <span class="asn-ic">🩺</span>
           <span>运营监控</span>
+          <span class="asn-arrow">{{ activeSubPage === 'monitor' ? '▾' : '▸' }}</span>
+        </div>
+        <div v-if="activeSubPage === 'monitor'" class="as-subnav">
+          <div
+            class="as-subnav-item"
+            :class="{ active: activeMonitorTab === 'overview' }"
+            @click="switchMonitorTab('overview')"
+          >
+            <span>📊</span>
+            <span>概览与趋势</span>
+          </div>
+          <div
+            class="as-subnav-item"
+            :class="{ active: activeMonitorTab === 'drilldown' }"
+            @click="switchMonitorTab('drilldown')"
+          >
+            <span>🔍</span>
+            <span>下钻分析</span>
+          </div>
+          <div
+            class="as-subnav-item"
+            :class="{ active: activeMonitorTab === 'calls' }"
+            @click="switchMonitorTab('calls')"
+          >
+            <span>📋</span>
+            <span>调用流水</span>
+          </div>
         </div>
         <div
           class="as-nav-item"
@@ -169,6 +206,45 @@ watch(isAdmin, (val) => {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.asn-arrow {
+  margin-left: auto;
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.as-subnav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-left: 16px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
+}
+
+.as-subnav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.as-subnav-item:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.as-subnav-item.active {
+  color: #fff;
+  background: var(--accent-gradient, linear-gradient(135deg, #3b82f6, #8b5cf6));
+  font-weight: 600;
 }
 
 .as-nav-item {

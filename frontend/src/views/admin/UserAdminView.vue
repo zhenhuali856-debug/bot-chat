@@ -1,9 +1,9 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import * as api from '../../api'
-import UserDeleteDialog from '../../components/admin/UserDeleteDialog.vue'
-import UserFormDialog from '../../components/admin/UserFormDialog.vue'
-import UserResetPwdDialog from '../../components/admin/UserResetPwdDialog.vue'
+import UserDeleteDialog from '../../components/admin/users/UserDeleteDialog.vue'
+import UserFormDialog from '../../components/admin/users/UserFormDialog.vue'
+import UserResetPwdDialog from '../../components/admin/users/UserResetPwdDialog.vue'
 import {
   ElButton,
   ElMessage,

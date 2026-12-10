@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { computed } from 'vue'
 import {
   ElButton,
@@ -9,7 +9,7 @@ import {
   ElTableColumn,
   ElTag,
   ElTooltip
-} from '../../plugins/element'
+} from '../../../plugins/element'
 
 const props = defineProps({
   callLogs: {

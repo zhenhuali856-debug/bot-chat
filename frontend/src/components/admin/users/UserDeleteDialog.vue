@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { ref, watch } from 'vue'
 import {
   ElAlert,
@@ -6,7 +6,7 @@ import {
   ElDialog,
   ElRadio,
   ElRadioGroup
-} from '../../plugins/element'
+} from '../../../plugins/element'
 
 const props = defineProps({
   visible: {

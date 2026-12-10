@@ -1,6 +1,6 @@
-<script setup>
+﻿<script setup>
 import { computed } from 'vue'
-import BaseChart from '../common/BaseChart.vue'
+import BaseChart from '../../common/BaseChart.vue'
 
 const props = defineProps({
   genreDist: {

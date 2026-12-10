@@ -1,6 +1,6 @@
-<script setup>
+﻿<script setup>
 import { computed } from 'vue'
-import { ElTooltip } from '../../plugins/element'
+import { ElTooltip } from '../../../plugins/element'
 
 const props = defineProps({
   alerts: {

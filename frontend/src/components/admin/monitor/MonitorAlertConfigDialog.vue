@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { reactive, watch } from 'vue'
 import {
   ElAlert,
@@ -7,7 +7,7 @@ import {
   ElForm,
   ElFormItem,
   ElInputNumber
-} from '../../plugins/element'
+} from '../../../plugins/element'
 
 const props = defineProps({
   visible: {

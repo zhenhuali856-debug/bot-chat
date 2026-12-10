@@ -62,6 +62,11 @@ export const updateAlertConfig = ({ error_rate, duration_ms } = {}) =>
     body: JSON.stringify({ error_rate, duration_ms })
   })
 
+export const exportReportMd = (range = '7d', scope = 'auto') =>
+  request(`/monitor/report?range=${encodeURIComponent(range)}&scope=${encodeURIComponent(scope)}`, {
+    responseType: 'text'
+  })
+
 export const getMonitorCalls = ({
   page = 1,
   size = 20,

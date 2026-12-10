@@ -1,5 +1,8 @@
+import datetime
+from urllib.parse import quote
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from app.core.auth import get_current_user, require_admin
 from app.core.memory import memory_manager
@@ -226,3 +229,31 @@ async def monitor_update_alert_config_endpoint(
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/report")
+async def monitor_export_report_endpoint(
+    range: str = Query("7d", description="统计时间范围：7d / 30d"),
+    scope: str = Query("auto", description="admin 可选 all/mine，member 强制 mine"),
+    current_user=Depends(get_current_user),
+):
+    """
+    导出 Markdown 周期报告（复用 MonitorStore，member 强制降级为 mine，全程零金额）
+    """
+    uid = _resolve_monitor_user_filter(current_user, scope)
+    clean_range = "30d" if range == "30d" else "7d"
+    md_text = memory_manager.generate_markdown_report(
+        range_type=clean_range,
+        user_id=uid,
+    )
+    days_label = "30" if clean_range == "30d" else "7"
+    date_str = datetime.datetime.now().strftime("%Y%m%d")
+    filename = f"运营监控报告_近{days_label}日_{date_str}.md"
+    encoded_filename = quote(filename)
+    return Response(
+        content=md_text,
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}"
+        },
+    )

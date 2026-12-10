@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import {
   cleanupLogs,
   exportCallsCsv,
+  exportReportMd,
   getAlertConfig,
   getMonitorCalls,
   getMonitorModelDistribution,
@@ -18,6 +19,7 @@ import MonitorAlertConfigDialog from '../../components/admin/MonitorAlertConfigD
 import MonitorCallTable from '../../components/admin/MonitorCallTable.vue'
 import MonitorCleanupDialog from '../../components/admin/MonitorCleanupDialog.vue'
 import MonitorDrilldownPanel from '../../components/admin/MonitorDrilldownPanel.vue'
+import MonitorHealthLight from '../../components/admin/MonitorHealthLight.vue'
 import MonitorModelDistribution from '../../components/admin/MonitorModelDistribution.vue'
 import MonitorStatCards from '../../components/admin/MonitorStatCards.vue'
 import MonitorTrendChart from '../../components/admin/MonitorTrendChart.vue'
@@ -332,6 +334,30 @@ const handleExportCsv = () => {
   ElMessage.success(`已导出当前 ${rows.length} 条调用流水（不含金额）`)
 }
 
+const exportingMd = ref(false)
+const handleExportReportMd = async () => {
+  exportingMd.value = true
+  try {
+    const mdText = await exportReportMd(rangeType.value, scopeType.value)
+    const blob = new Blob([mdText], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    const days = rangeType.value === '30d' ? '30' : '7'
+    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+    link.href = url
+    link.download = `运营监控报告_近${days}日_${dateStr}.md`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+    ElMessage.success(`已导出运营监控报告（近${days}日 Markdown，不含金额）`)
+  } catch (err) {
+    ElMessage.error('报表生成失败，请重试')
+  } finally {
+    exportingMd.value = false
+  }
+}
+
 const handleSelectAlert = (alert) => {
   if (alert?.type === 'error_rate') {
     filterStatus.value = 'error'
@@ -435,6 +461,16 @@ onMounted(() => {
           </button>
         </div>
 
+        <!-- 导出 MD 周期报表 -->
+        <button
+          class="btn-ghost-sm"
+          :disabled="exportingMd"
+          title="导出当前窗口 Markdown 周期报告（不含金额）"
+          @click="handleExportReportMd"
+        >
+          <span>{{ exportingMd ? '导出中...' : '📄 导出 MD 报表' }}</span>
+        </button>
+
         <!-- 管理员：告警阈值配置 -->
         <button
           v-if="isAdmin"
@@ -466,6 +502,18 @@ onMounted(() => {
           <span>{{ refreshing ? '刷新中' : '刷新' }}</span>
         </button>
       </div>
+    </div>
+
+    <!-- -1. 迭代4：健康状态灯详情条 -->
+    <div class="mon-health-row">
+      <MonitorHealthLight
+        :alerts="overviewData.alerts || []"
+        :total-calls="overviewData.total_calls || 0"
+        :range-label="trendRangeLabel"
+        :is-admin="isAdmin"
+        :scope="scopeType"
+        size="lg"
+      />
     </div>
 
     <!-- 0. 迭代3：阈值告警横幅（仅 admin 全站视图且有超标项时展示） -->
@@ -681,6 +729,11 @@ onMounted(() => {
   }
 }
 
+.mon-health-row {
+  display: flex;
+  align-items: center;
+}
+
 .mon-chart-grid {
   display: grid;
   grid-template-columns: 1.6fr 1fr;
@@ -688,7 +741,12 @@ onMounted(() => {
 }
 
 @media (max-width: 1000px) {
-  .mon-chart-grid {
+  .mon-health-row {
+  display: flex;
+  align-items: center;
+}
+
+.mon-chart-grid {
     grid-template-columns: 1fr;
   }
 }

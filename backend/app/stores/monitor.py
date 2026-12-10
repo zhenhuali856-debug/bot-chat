@@ -769,3 +769,144 @@ class MonitorStore(BaseStore):
 
         return alerts
 
+    # ---------- 迭代 4（3-二期）：Markdown 周期报表生成 ----------
+
+    def generate_markdown_report(
+        self,
+        range_type: str = "7d",
+        user_id: Optional[str] = None,
+    ) -> str:
+        """
+        复用现有 MonitorStore 方法生成固定 7 章节 Markdown 周期报告（全程零金额）
+        """
+        clean_range = "30d" if range_type == "30d" else "7d"
+        window_label = "近 30 日" if clean_range == "30d" else "近 7 日"
+        scope_label = "全站汇总" if user_id is None else "我的调用"
+        now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        overview = self.get_monitor_overview(range_type=clean_range, user_id=user_id)
+        total_calls = int(overview.get("total_calls") or 0)
+
+        lines: List[str] = [
+            f"# 运营监控中心周期报告（{window_label}）",
+            "",
+            f"- **生成时间**：{now_str}",
+            f"- **统计窗口**：{window_label}（`{clean_range}`）",
+            f"- **数据维度**：{scope_label}",
+            "",
+        ]
+
+        if total_calls == 0:
+            lines.extend([
+                "## 1. 核心指标概览",
+                "",
+                "> 当前统计窗口暂无调用记录。",
+                "",
+                "## 2. 口径说明",
+                "",
+                "- Token 数据来自模型 API 返回；标注「未取到用量」的记录表示接口未提供统计。",
+                "- **本报告按 Token 口径统计，不含金额；如需成本估算请自行按单价核算。**",
+                "",
+            ])
+            return "\n".join(lines)
+
+        token_summary = self.get_token_summary(range_type=clean_range, user_id=user_id)
+        slow_res = self.get_slow_calls(range_type=clean_range, threshold_ms=3000, limit=10, user_id=user_id)
+        dist_res = self.get_monitor_model_distribution(range_type=clean_range, user_id=user_id)
+
+        # 2. 核心指标概览
+        lines.extend([
+            "## 1. 核心指标概览",
+            "",
+            "| 指标 | 数值 |",
+            "|---|---|",
+            f"| 调用总数 | {total_calls} |",
+            f"| 成功数 | {overview.get('success_calls', 0)} |",
+            f"| 失败数 | {overview.get('error_calls', 0)} |",
+            f"| 错误率 | {overview.get('failure_rate', 0)}% |",
+            f"| 平均耗时 | {overview.get('avg_duration_ms', 0)} ms |",
+            f"| 总 Token | {overview.get('total_tokens', 0)} |",
+            "",
+        ])
+
+        # 3. 调用趋势
+        trend = overview.get("trend") or {}
+        labels = trend.get("labels") or []
+        calls_arr = trend.get("calls") or []
+        succ_arr = trend.get("success") or []
+        tok_arr = trend.get("tokens") or []
+        lines.extend([
+            "## 2. 调用趋势",
+            "",
+            "| 日期 | 调用总数 | 成功数 | Token 用量 |",
+            "|---|---|---|---|",
+        ])
+        for idx, lbl in enumerate(labels):
+            c_v = calls_arr[idx] if idx < len(calls_arr) else 0
+            s_v = succ_arr[idx] if idx < len(succ_arr) else 0
+            t_v = tok_arr[idx] if idx < len(tok_arr) else 0
+            t_str = str(t_v) if t_v > 0 or c_v == 0 else "未取到用量"
+            lines.append(f"| {lbl} | {c_v} | {s_v} | {t_str} |")
+        lines.append("")
+
+        # 4. Token 用量（按模型）
+        lines.extend([
+            "## 3. Token 用量（按模型）",
+            "",
+            "| 模型 | 调用数 | 输入 Token | 输出 Token | 总 Token |",
+            "|---|---|---|---|---|",
+        ])
+        for m in token_summary.get("by_model") or []:
+            tot = int(m.get("total_tokens") or 0)
+            tot_str = str(tot) if tot > 0 else "未取到用量"
+            lines.append(
+                f"| {m.get('model')} | {m.get('calls', 0)} | {m.get('prompt_tokens', 0)} | {m.get('completion_tokens', 0)} | {tot_str} |"
+            )
+        lines.append("")
+
+        # 5. 慢调用 Top
+        lines.extend([
+            "## 4. 慢调用 Top",
+            "",
+            "| 时间 | 模型 | 耗时 (ms) | 状态 | Token |",
+            "|---|---|---|---|---|",
+        ])
+        slow_items = slow_res.get("items") or []
+        if slow_items:
+            for item in slow_items:
+                tok = int(item.get("total_tokens") or 0)
+                tok_str = str(tok) if tok > 0 else "未取到用量"
+                lines.append(
+                    f"| {item.get('time_str', '')} | {item.get('model', '')} | {item.get('duration_ms', 0)} | {item.get('status', '')} | {tok_str} |"
+                )
+        else:
+            lines.append("| - | 暂无慢调用记录 | - | - | - |")
+        lines.append("")
+
+        # 6. 模型调用分布
+        lines.extend([
+            "## 5. 模型调用分布",
+            "",
+            "| 模型 | 调用次数 | 调用占比 | Token 用量 | Token 占比 |",
+            "|---|---|---|---|---|",
+        ])
+        dist_models = dist_res if isinstance(dist_res, list) else (dist_res.get("models") or [])
+        for m in dist_models:
+            tot = int(m.get("total_tokens") or 0)
+            tot_str = str(tot) if tot > 0 else "未取到用量"
+            lines.append(
+                f"| {m.get('model')} | {m.get('call_count', 0)} | {m.get('call_percent', 0)}% | {tot_str} | {m.get('token_percent', 0)}% |"
+            )
+        lines.append("")
+
+        # 7. 口径说明
+        lines.extend([
+            "## 6. 口径说明",
+            "",
+            "- Token 数据来自模型 API 返回；标注「未取到用量」的记录表示接口未提供统计。",
+            "- **本报告按 Token 口径统计，不含金额；如需成本估算请自行按单价核算。**",
+            "",
+        ])
+
+        return "\n".join(lines)
+

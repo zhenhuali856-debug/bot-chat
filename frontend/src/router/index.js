@@ -15,6 +15,12 @@ const routes = [
     meta: { tab: 'create', title: '创作工作台' }
   },
   {
+    path: '/role-chat',
+    name: 'role-chat',
+    component: () => import('../views/role-chat/RoleChatView.vue'),
+    meta: { tab: 'role', title: '角色素材 · 对话' }
+  },
+  {
     path: '/admin',
     name: 'admin',
     component: () => import('../views/admin/AdminLayout.vue'),

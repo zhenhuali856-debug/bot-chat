@@ -23,9 +23,15 @@ const {
 const isChangePwdVisible = ref(false)
 
 const activeMainTab = computed({
-  get: () => (route.meta?.tab === 'admin' ? 'admin' : 'create'),
+  get: () => {
+    if (route.meta?.tab === 'admin') return 'admin'
+    if (route.meta?.tab === 'role') return 'role'
+    return 'create'
+  },
   set: (tab) => {
-    const target = tab === 'admin' ? '/admin/dashboard' : '/workspace'
+    let target = '/workspace'
+    if (tab === 'admin') target = '/admin/dashboard'
+    else if (tab === 'role') target = '/role-chat'
     if (route.path !== target) {
       router.push(target)
     }
@@ -54,7 +60,7 @@ onMounted(() => {
     <!-- 路由视图舞台（创作工作台保留状态缓存，后台管理按路由动态渲染） -->
     <div class="view-stage">
       <router-view v-slot="{ Component }">
-        <keep-alive include="WorkspaceView">
+        <keep-alive include="WorkspaceView,RoleChatView">
           <component :is="Component" />
         </keep-alive>
       </router-view>

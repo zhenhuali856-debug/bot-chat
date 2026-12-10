@@ -70,6 +70,11 @@ class ExtractFromTextRequest(BaseModel):
     model: Optional[str] = None
 
 
+class ExtractCharacterProfileRequest(BaseModel):
+    name: str
+    model: Optional[str] = None
+
+
 @router.post("/{work_id}/extract-from-text")
 async def extract_from_text(
     work_id: str,
@@ -144,6 +149,95 @@ async def extract_from_text(
         chars = [c for c in chars if c.get("name") and c["name"] not in existing_char_set]
         mats = [m for m in mats if m.get("title") and m["title"] not in existing_mat_set]
         return {"characters": chars, "materials": mats}
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=500, detail="AI 返回格式解析失败，请重试")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"提取失败：{str(e)}")
+
+
+@router.post("/{work_id}/extract-character-profile")
+async def extract_character_profile(
+    work_id: str,
+    req: ExtractCharacterProfileRequest,
+    current_user=Depends(get_current_user),
+):
+    """
+    根据角色名从作品已有章节正文中自动提取该角色的完整设定字段（性格、外貌、说话风格、背景、关系、备注）
+    """
+    uid = current_user["id"]
+    work = memory_manager.get_work(work_id, user_id=uid)
+    if not work:
+        raise HTTPException(status_code=404, detail="作品不存在")
+
+    char_name = (req.name or "").strip()
+    if not char_name:
+        raise HTTPException(status_code=400, detail="请先输入角色名")
+
+    chapters = memory_manager.list_chapters(work_id=work_id, user_id=uid)
+    snippets = []
+    for ch in chapters:
+        content = (ch.get("content") or "").strip()
+        if not content:
+            continue
+        paras = [p.strip() for p in re.split(r"\n+", content) if p.strip()]
+        matched = [p for p in paras if char_name in p]
+        if matched:
+            snippets.append(f"【{ch.get('title') or '章节'}】\n" + "\n".join(matched[:6]))
+
+    combined_text = "\n\n".join(snippets)
+    if not combined_text:
+        # 若正文中未出现，尝试从作品大纲/简介中找
+        fallback_text = "\n".join(
+            [t for t in (work.get("summary") or "", work.get("outline") or "") if char_name in t]
+        )
+        if not fallback_text:
+            return {"found": False, "message": f"《{work.get('title')}》已有章节和大纲中暂未找到「{char_name}」的描写"}
+        combined_text = fallback_text
+
+    prompt = f"""请根据以下《{work.get('title')}》的文本片段，为角色「{char_name}」总结并填充结构化角色卡设定。
+
+【要求】：
+1. 只依据文本中真实体现的内容总结，没有提及的字段留空字符串 `""`，不要凭空编造。
+2. `role_type` 只能是 `"主角"`、`"配角"`、`"反派"`、`"路人"` 之一。
+3. 严格输出合法 JSON，格式如下：
+{{
+  "role_type": "配角",
+  "traits": "性格特征（如：冷静警觉、重情重义，50字以内）",
+  "appearance": "外貌特征（50字以内）",
+  "speech_style": "说话风格与口吻（40字以内）",
+  "background": "身世与经历背景（80字以内）",
+  "relationships": "与其他人物的关系（60字以内）",
+  "notes": "其他补充备注或禁忌（40字以内）"
+}}
+
+【文本片段】：
+{combined_text[:5500]}"""
+
+    try:
+        raw = await generate_chat_completion(
+            messages=[
+                {"role": "system", "content": "你是专业的小说设定整理助手，只输出严格合法的 JSON。"},
+                {"role": "user", "content": prompt},
+            ],
+            model_name=req.model,
+            temperature=0.2,
+            timeout=35.0,
+        )
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.MULTILINE)
+        data = json.loads(cleaned)
+        role_type = data.get("role_type") if data.get("role_type") in ("主角", "配角", "反派", "路人") else "配角"
+        return {
+            "found": True,
+            "profile": {
+                "role_type": role_type,
+                "traits": str(data.get("traits") or "").strip(),
+                "appearance": str(data.get("appearance") or "").strip(),
+                "speech_style": str(data.get("speech_style") or "").strip(),
+                "background": str(data.get("background") or "").strip(),
+                "relationships": str(data.get("relationships") or "").strip(),
+                "notes": str(data.get("notes") or "").strip(),
+            },
+        }
     except json.JSONDecodeError:
         raise HTTPException(status_code=500, detail="AI 返回格式解析失败，请重试")
     except Exception as e:

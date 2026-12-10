@@ -67,8 +67,8 @@ const handleConfirm = async () => {
       ...charsToImport.map((c) =>
         api.createCharacter(props.workId, {
           name: c.name,
-          personality: c.role_desc || '',
-          speaking_style: c.speaking_style || '',
+          traits: c.role_desc || '',
+          speech_style: c.speaking_style || '',
           is_active: true
         })
       ),

@@ -99,6 +99,12 @@ export const extractFromText = (workId, content, model = null) =>
     body: JSON.stringify({ content, model })
   })
 
+export const extractCharacterProfile = (workId, name, model = null) =>
+  request(`/works/${workId}/extract-character-profile`, {
+    method: 'POST',
+    body: JSON.stringify({ name, model })
+  })
+
 export const updateMaterial = (matId, data) =>
   request(`/materials/${matId}`, {
     method: 'PUT',

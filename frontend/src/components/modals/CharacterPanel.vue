@@ -2,6 +2,11 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import { ElMessage } from '../../plugins/element'
 import * as api from '../../api'
+import {
+  compressImageToDataUrl,
+  generateCharacterSvgAvatar,
+  isImageAvatar
+} from '../../utils/avatar'
 
 const props = defineProps({
   modelValue: {
@@ -29,11 +34,14 @@ const selectedId = ref(null)
 const searchKeyword = ref('')
 const isLoading = ref(false)
 const isSaving = ref(false)
+const isExtracting = ref(false)
 const nameError = ref(false)
 const delArmed = ref(false)
 let delTimer = null
 
 const nameInputRef = ref(null)
+const avatarFileRef = ref(null)
+const avatarSeed = ref(0)
 
 // 右侧编辑表单数据
 const form = ref({
@@ -45,6 +53,7 @@ const form = ref({
   background: '',
   relationships: '',
   notes: '',
+  avatar: '',
   is_active: true
 })
 
@@ -99,6 +108,7 @@ const syncFormFromSelected = (char) => {
       background: '',
       relationships: '',
       notes: '',
+      avatar: '',
       is_active: true
     }
     return
@@ -112,6 +122,7 @@ const syncFormFromSelected = (char) => {
     background: char.background || '',
     relationships: char.relationships || '',
     notes: char.notes || '',
+    avatar: char.avatar || '',
     is_active: char.is_active !== false
   }
 }
@@ -223,6 +234,60 @@ const handleToggleActive = async (char) => {
   }
 }
 
+const handleAutoFillFromStory = async () => {
+  if (!props.workId) return
+  const trimmedName = (form.value.name || '').trim()
+  if (!trimmedName) {
+    nameError.value = true
+    ElMessage.warning('请先输入要提取的角色名（如：李长歌）')
+    if (nameInputRef.value) nameInputRef.value.focus()
+    return
+  }
+  isExtracting.value = true
+  try {
+    const res = await api.extractCharacterProfile(props.workId, trimmedName)
+    if (!res?.found || !res?.profile) {
+      ElMessage.warning(res?.message || `当前作品章节中暂未找到「${trimmedName}」的描写`)
+      return
+    }
+    const p = res.profile
+    if (p.role_type) form.value.role_type = p.role_type
+    if (p.traits) form.value.traits = p.traits
+    if (p.appearance) form.value.appearance = p.appearance
+    if (p.speech_style) form.value.speech_style = p.speech_style
+    if (p.background) form.value.background = p.background
+    if (p.relationships) form.value.relationships = p.relationships
+    if (p.notes) form.value.notes = p.notes
+    ElMessage.success(`已从小说正文自动填充「${trimmedName}」的角色设定，请确认后点击保存`)
+  } catch (err) {
+    ElMessage.error(`自动填充失败：${err.message || '请稍后重试'}`)
+  } finally {
+    isExtracting.value = false
+  }
+}
+
+const handleUploadAvatar = async (e) => {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file) return
+  try {
+    form.value.avatar = await compressImageToDataUrl(file, 180)
+    ElMessage.success('头像已加载，点击「保存修改」生效')
+  } catch (err) {
+    ElMessage.error(err.message || '图片处理失败')
+  }
+}
+
+const handleGenerateAvatar = () => {
+  avatarSeed.value += 1
+  form.value.avatar = generateCharacterSvgAvatar(
+    form.value.name || '角',
+    form.value.role_type || '配角',
+    avatarSeed.value
+  )
+  ElMessage.success('已自动生成角色头像，点击「保存修改」生效')
+}
+
 const handleSave = async () => {
   const cur = selectedChar.value
   if (!cur || !props.workId) return
@@ -245,6 +310,7 @@ const handleSave = async () => {
     background: (form.value.background || '').trim(),
     relationships: (form.value.relationships || '').trim(),
     notes: (form.value.notes || '').trim(),
+    avatar: (form.value.avatar || '').trim(),
     is_active: form.value.is_active
   }
 
@@ -384,7 +450,14 @@ const closePanel = () => {
                 }"
                 @click="selectChar(c)"
               >
-                <div class="pi-avatar">{{ getRoleAvatar(c.id === selectedId ? form.role_type : c.role_type) }}</div>
+                <div class="pi-avatar">
+                  <img
+                    v-if="isImageAvatar(c.id === selectedId ? form.avatar : c.avatar)"
+                    :src="c.id === selectedId ? form.avatar : c.avatar"
+                    class="pi-avatar-img"
+                  />
+                  <span v-else>{{ getRoleAvatar(c.id === selectedId ? form.role_type : c.role_type) }}</span>
+                </div>
                 <div class="pi-body">
                   <div class="pi-name">
                     <span class="pi-name-text">{{ (c.id === selectedId ? form.name : c.name) || '未命名角色' }}</span>
@@ -422,13 +495,24 @@ const closePanel = () => {
 
                 <div class="pf" :class="{ error: nameError }">
                   <label>角色名 <span class="req">*</span></label>
-                  <input
-                    ref="nameInputRef"
-                    v-model="form.name"
-                    maxlength="30"
-                    placeholder="如：林深"
-                    @input="nameError = false"
-                  />
+                  <div class="name-autofill-row">
+                    <input
+                      ref="nameInputRef"
+                      v-model="form.name"
+                      maxlength="30"
+                      placeholder="如：林深"
+                      @input="nameError = false"
+                    />
+                    <button
+                      type="button"
+                      class="btn-autofill"
+                      :disabled="isExtracting"
+                      title="扫描本书已写章节正文，AI 自动提取并填充该角色的性格、外貌、说话风格等设定"
+                      @click="handleAutoFillFromStory"
+                    >
+                      {{ isExtracting ? '提取中...' : '✨ 从小说自动填充' }}
+                    </button>
+                  </div>
                   <div class="err">请输入角色名</div>
                 </div>
 
@@ -437,6 +521,57 @@ const closePanel = () => {
                   <select v-model="form.role_type">
                     <option v-for="t in ROLE_TYPES" :key="t" :value="t">{{ t }}</option>
                   </select>
+                </div>
+
+                <div class="pf">
+                  <label>角色头像 <span style="font-weight:400;color:var(--text-muted)">（支持本地上传、外链或自动生成）</span></label>
+                  <div class="avatar-editor-row">
+                    <div class="avatar-preview-box">
+                      <img
+                        v-if="isImageAvatar(form.avatar)"
+                        :src="form.avatar"
+                        class="avatar-preview-img"
+                      />
+                      <span v-else>{{ getRoleAvatar(form.role_type) }}</span>
+                    </div>
+                    <div class="avatar-editor-ctrl">
+                      <div class="avatar-btn-group">
+                        <input
+                          ref="avatarFileRef"
+                          type="file"
+                          accept="image/*"
+                          style="display: none"
+                          @change="handleUploadAvatar"
+                        />
+                        <button
+                          type="button"
+                          class="btn-avatar-act"
+                          @click="avatarFileRef && avatarFileRef.click()"
+                        >
+                          📁 上传本地图片
+                        </button>
+                        <button
+                          type="button"
+                          class="btn-avatar-act violet"
+                          @click="handleGenerateAvatar"
+                        >
+                          🎨 自动生成头像
+                        </button>
+                        <button
+                          v-if="form.avatar"
+                          type="button"
+                          class="btn-avatar-act"
+                          @click="form.avatar = ''"
+                        >
+                          清除
+                        </button>
+                      </div>
+                      <input
+                        v-model="form.avatar"
+                        placeholder="或粘贴外部图片 URL（https://...）"
+                      />
+                    </div>
+                  </div>
                 </div>
 
                 <div class="pd-sec">
@@ -1005,6 +1140,120 @@ const closePanel = () => {
 
 .pf.error .err {
   display: block;
+}
+
+.name-autofill-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.name-autofill-row input {
+  flex: 1;
+}
+
+.btn-autofill {
+  flex: none;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #c4b5fd;
+  background: rgba(139, 92, 246, 0.14);
+  border: 1px solid rgba(139, 92, 246, 0.4);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.btn-autofill:hover:not(:disabled) {
+  background: rgba(139, 92, 246, 0.25);
+  border-color: #8b5cf6;
+}
+
+.btn-autofill:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.pi-avatar {
+  overflow: hidden;
+}
+
+.pi-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.avatar-editor-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.avatar-preview-box {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #4c1d95, #1e3a8a);
+  border: 1px solid rgba(167, 139, 250, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  overflow: hidden;
+}
+
+.avatar-preview-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.avatar-editor-ctrl {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.avatar-btn-group {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.btn-avatar-act {
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-avatar-act:hover {
+  color: var(--text-primary);
+  border-color: var(--accent-color);
+}
+
+.btn-avatar-act.violet {
+  color: #c4b5fd;
+  background: rgba(139, 92, 246, 0.14);
+  border-color: rgba(139, 92, 246, 0.4);
+}
+
+.btn-avatar-act.violet:hover {
+  background: rgba(139, 92, 246, 0.25);
+  border-color: #8b5cf6;
 }
 
 .pf.error input,

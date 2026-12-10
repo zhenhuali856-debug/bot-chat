@@ -78,6 +78,7 @@ class CharacterItem(BaseModel):
     background: Optional[str] = None
     relationships: Optional[str] = None
     notes: Optional[str] = None
+    avatar: Optional[str] = ""
     is_active: bool = True
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
@@ -92,6 +93,7 @@ class CreateCharacterRequest(BaseModel):
     background: Optional[str] = None
     relationships: Optional[str] = None
     notes: Optional[str] = None
+    avatar: Optional[str] = ""
     is_active: bool = True
 
 
@@ -104,6 +106,7 @@ class UpdateCharacterRequest(BaseModel):
     background: Optional[str] = None
     relationships: Optional[str] = None
     notes: Optional[str] = None
+    avatar: Optional[str] = None
     is_active: Optional[bool] = None
 
 

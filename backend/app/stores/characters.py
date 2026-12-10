@@ -26,6 +26,7 @@ class CharactersStore(BaseStore):
             "background": row["background"] or "",
             "relationships": row["relationships"] or "",
             "notes": row["notes"] or "",
+            "avatar": (row["avatar"] if "avatar" in row.keys() else "") or "",
             "is_active": bool(row["is_active"]),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -52,9 +53,9 @@ class CharactersStore(BaseStore):
                 INSERT INTO characters (
                     id, work_id, name, role_type, traits, appearance,
                     speech_style, background, relationships, notes,
-                    is_active, created_at, updated_at, user_id
+                    avatar, is_active, created_at, updated_at, user_id
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     char_id,
@@ -67,6 +68,7 @@ class CharactersStore(BaseStore):
                     req.background or "",
                     req.relationships or "",
                     req.notes or "",
+                    (req.avatar or "").strip(),
                     is_active_int,
                     now,
                     now,
@@ -90,6 +92,7 @@ class CharactersStore(BaseStore):
             background=req.background or "",
             relationships=req.relationships or "",
             notes=req.notes or "",
+            avatar=(req.avatar or "").strip(),
             is_active=req.is_active,
             created_at=now,
             updated_at=now,
@@ -174,6 +177,9 @@ class CharactersStore(BaseStore):
         if req.notes is not None:
             updates.append("notes = ?")
             params.append(req.notes)
+        if req.avatar is not None:
+            updates.append("avatar = ?")
+            params.append(req.avatar.strip())
         if req.is_active is not None:
             updates.append("is_active = ?")
             params.append(1 if req.is_active else 0)

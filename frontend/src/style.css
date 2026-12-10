@@ -111,3 +111,28 @@
   background: var(--bg-secondary) !important;
   border-color: var(--border-color) !important;
 }
+
+/* 角色素材平台抽屉全局主题适配 */
+.cc-el-drawer.el-drawer {
+  background-color: var(--bg-secondary) !important;
+  border-left: 1px solid var(--border-color) !important;
+  color: var(--text-primary) !important;
+}
+
+.cc-el-drawer .el-drawer__header {
+  margin-bottom: 0 !important;
+  padding: 16px 18px !important;
+  border-bottom: 1px solid var(--border-color) !important;
+  color: var(--text-primary) !important;
+}
+
+.cc-el-drawer .el-drawer__title {
+  font-size: 14.5px !important;
+  font-weight: 700 !important;
+  color: var(--text-primary) !important;
+}
+
+.cc-el-drawer .el-drawer__body {
+  padding: 18px !important;
+  background-color: var(--bg-secondary) !important;
+}

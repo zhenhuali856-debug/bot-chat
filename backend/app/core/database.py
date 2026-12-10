@@ -17,6 +17,8 @@ BUSINESS_TABLES = (
     "materials",
     "chapter_versions",
     "api_call_logs",
+    "role_chat_sessions",
+    "role_chat_messages",
 )
 
 SYSTEM_USER_ID = "__system__"
@@ -270,6 +272,7 @@ def init_database(db_path: str = DB_PATH):
                     background    TEXT,
                     relationships TEXT,
                     notes         TEXT,
+                    avatar        TEXT DEFAULT '',
                     is_active     INTEGER DEFAULT 1,
                     created_at    REAL,
                     updated_at    REAL
@@ -279,6 +282,9 @@ def init_database(db_path: str = DB_PATH):
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_characters_work ON characters(work_id, is_active)"
             )
+            char_cols = [r[1] for r in cursor.execute("PRAGMA table_info(characters)").fetchall()]
+            if "avatar" not in char_cols:
+                cursor.execute("ALTER TABLE characters ADD COLUMN avatar TEXT DEFAULT ''")
 
             # M2 素材库表 (按作品归属，存储灵感/金句/参考/设定片段)
             cursor.execute(
@@ -341,6 +347,45 @@ def init_database(db_path: str = DB_PATH):
             )
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_call_logs_model ON api_call_logs(model)"
+            )
+
+            # 角色素材平台·第1期：独立角色对话会话表（与创作态 sessions 彻底隔离，AS-03）
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS role_chat_sessions (
+                    id                TEXT PRIMARY KEY,
+                    user_id           TEXT,
+                    character_id      TEXT NOT NULL,
+                    work_id           TEXT NOT NULL,
+                    anchor_chapter_id TEXT,
+                    unread_count      INTEGER NOT NULL DEFAULT 0,
+                    last_message      TEXT DEFAULT '',
+                    created_at        REAL NOT NULL,
+                    updated_at        REAL NOT NULL
+                )
+                """
+            )
+            cursor.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_role_chat_user_char ON role_chat_sessions(user_id, character_id)"
+            )
+
+            # 角色素材平台·第1期：独立角色对话消息表
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS role_chat_messages (
+                    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    user_id    TEXT,
+                    sender     TEXT NOT NULL,
+                    content    TEXT NOT NULL,
+                    tag        TEXT DEFAULT '',
+                    created_at REAL NOT NULL,
+                    FOREIGN KEY (session_id) REFERENCES role_chat_sessions(id) ON DELETE CASCADE
+                )
+                """
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_role_chat_msgs_session ON role_chat_messages(session_id, created_at)"
             )
             conn.commit()
 

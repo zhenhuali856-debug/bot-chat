@@ -9,6 +9,7 @@ from app.stores.characters import CharactersStore
 from app.stores.materials import MaterialsStore
 from app.stores.monitor import MonitorStore
 from app.stores.prompts import PromptsStore
+from app.stores.role_chat import RoleChatStore
 from app.stores.sessions import SessionsStore
 from app.stores.stats import StatsStore
 from app.stores.users import (
@@ -25,6 +26,7 @@ class SessionMemoryManager(
     UsersStore,
     StatsStore,
     MonitorStore,
+    RoleChatStore,
     WorksStore,
     ChaptersStore,
     CharactersStore,

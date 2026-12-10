@@ -16,6 +16,7 @@ from app.routers import (
     monitor,
     outline,
     prompt_files,
+    role_chat,
     sessions,
     stats,
     sync,
@@ -102,6 +103,7 @@ app.include_router(sessions.router)
 app.include_router(prompt_files.router)
 app.include_router(sync.router)
 app.include_router(chat.router)
+app.include_router(role_chat.router)
 
 
 if __name__ == "__main__":

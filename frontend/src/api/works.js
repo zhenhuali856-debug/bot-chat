@@ -93,7 +93,11 @@ export const createMaterial = (workId, data) =>
     body: JSON.stringify(data)
   })
 
-export const getMaterial = (matId) => request(`/materials/${matId}`)
+export const extractFromText = (workId, content, model = null) =>
+  request(`/works/${workId}/extract-from-text`, {
+    method: 'POST',
+    body: JSON.stringify({ content, model })
+  })
 
 export const updateMaterial = (matId, data) =>
   request(`/materials/${matId}`, {

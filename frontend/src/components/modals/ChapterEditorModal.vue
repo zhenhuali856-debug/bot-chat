@@ -14,7 +14,9 @@ import {
   Download,
   Delete
 } from '../../plugins/element'
+import * as api from '../../api'
 import { renderMarkdown } from '../../utils/markdown'
+import ChapterExtractModal from './ChapterExtractModal.vue'
 
 const props = defineProps({
   modelValue: {
@@ -37,6 +39,33 @@ const viewMode = ref('preview') // 'preview' | 'edit'
 const editTitle = ref('')
 const editContent = ref('')
 const isSaving = ref(false)
+const extracting = ref(false)
+const extractModalVisible = ref(false)
+const extractedChars = ref([])
+const extractedMats = ref([])
+
+const handleExtract = async () => {
+  const workId = props.chapter?.work_id
+  if (!workId) {
+    ElMessage.warning('请先将章节归属到具体作品后再提取')
+    return
+  }
+  if ((editContent.value || '').trim().length < 30) {
+    ElMessage.warning('章节正文至少需要 30 字才能进行 AI 提取')
+    return
+  }
+  extracting.value = true
+  try {
+    const res = await api.extractFromText(workId, editContent.value)
+    extractedChars.value = res?.characters || []
+    extractedMats.value = res?.materials || []
+    extractModalVisible.value = true
+  } catch (err) {
+    ElMessage.error(`提取失败：${err.message || '请稍后重试'}`)
+  } finally {
+    extracting.value = false
+  }
+}
 
 watch(
   () => [props.modelValue, props.chapter],
@@ -169,6 +198,16 @@ const handleDelete = async () => {
         </div>
 
         <div class="flex items-center gap-2">
+          <el-button
+            v-if="chapter?.work_id"
+            size="small"
+            type="primary"
+            plain
+            :loading="extracting"
+            @click="handleExtract"
+          >
+            {{ extracting ? '提取中...' : '✨ AI 提取角色/素材' }}
+          </el-button>
           <el-button size="small" plain @click="emit('open-versions', chapter)">
             🕘 版本历史 / 对比
           </el-button>
@@ -201,6 +240,13 @@ const handleDelete = async () => {
         />
       </template>
     </div>
+
+    <ChapterExtractModal
+      v-model="extractModalVisible"
+      :work-id="chapter?.work_id || ''"
+      :characters="extractedChars"
+      :materials="extractedMats"
+    />
 
     <template #footer>
       <div class="dialog-footer-row">

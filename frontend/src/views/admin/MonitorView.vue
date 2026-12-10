@@ -1,11 +1,19 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import {
+  cleanupLogs,
+  exportCallsCsv,
   getMonitorCalls,
   getMonitorModelDistribution,
-  getMonitorOverview
+  getMonitorOverview,
+  getSessionBreakdown,
+  getSlowCalls,
+  getTokenSummary,
+  getUserBreakdown
 } from '../../api/monitor'
 import MonitorCallTable from '../../components/admin/MonitorCallTable.vue'
+import MonitorCleanupDialog from '../../components/admin/MonitorCleanupDialog.vue'
+import MonitorDrilldownPanel from '../../components/admin/MonitorDrilldownPanel.vue'
 import MonitorModelDistribution from '../../components/admin/MonitorModelDistribution.vue'
 import MonitorStatCards from '../../components/admin/MonitorStatCards.vue'
 import MonitorTrendChart from '../../components/admin/MonitorTrendChart.vue'
@@ -26,10 +34,15 @@ const rangeType = ref('7d') // '7d' | '30d'
 const scopeType = ref(isAdmin.value ? 'all' : 'mine') // 'all' | 'mine'
 const filterStatus = ref('all')
 const filterModel = ref('all')
+const filterUserId = ref('')
+const filterSessionId = ref('')
 const currentPage = ref(1)
 const pageSize = ref(10)
 const loading = ref(false)
+const drillLoading = ref(false)
 const refreshing = ref(false)
+const cleanupDialogVisible = ref(false)
+const cleanupLoading = ref(false)
 
 // 数据源
 const overviewData = ref({
@@ -43,6 +56,16 @@ const overviewData = ref({
 })
 
 const modelDistribution = ref([])
+const tokenSummaryData = ref({
+  total_tokens: 0,
+  prompt_tokens: 0,
+  completion_tokens: 0,
+  by_model: []
+})
+const slowCallsData = ref([])
+const slowThresholdMs = ref(3000)
+const userBreakdownData = ref([])
+const sessionBreakdownData = ref([])
 const callLogs = ref({
   total: 0,
   page: 1,
@@ -108,6 +131,17 @@ const statCards = computed(() => {
       trend: '每次调用',
       isSuccess: false,
       isFail: false
+    },
+    {
+      label: 'Token 用量',
+      val: tokenSummaryData.value.total_tokens >= 1000
+        ? (tokenSummaryData.value.total_tokens / 1000).toFixed(1) + 'k'
+        : String(tokenSummaryData.value.total_tokens || 0),
+      ic: '🪙',
+      isTokenCard: true,
+      splitHtml: `输入 <b>${((tokenSummaryData.value.prompt_tokens || 0) / 1000).toFixed(1)}k</b> · 输出 <b>${((tokenSummaryData.value.completion_tokens || 0) / 1000).toFixed(1)}k</b>`,
+      isSuccess: false,
+      isFail: false
     }
   ]
 })
@@ -146,7 +180,9 @@ const loadCalls = async () => {
       size: pageSize.value,
       status: filterStatus.value,
       model: filterModel.value,
-      scope: scopeType.value
+      scope: scopeType.value,
+      user_id: filterUserId.value,
+      session_id: filterSessionId.value
     })
     if (res) callLogs.value = res
   } catch (err) {
@@ -156,8 +192,57 @@ const loadCalls = async () => {
   }
 }
 
+const loadTokenSummary = async () => {
+  try {
+    const res = await getTokenSummary(rangeType.value, scopeType.value)
+    if (res) tokenSummaryData.value = res
+  } catch (err) {
+    console.error('获取 Token 汇总失败:', err)
+  }
+}
+
+const loadDrilldownData = async () => {
+  drillLoading.value = true
+  try {
+    const [slowRes, userRes, sessionRes] = await Promise.allSettled([
+      getSlowCalls({
+        range: rangeType.value,
+        scope: scopeType.value,
+        limit: 50,
+        threshold_ms: slowThresholdMs.value
+      }),
+      getUserBreakdown({ range: rangeType.value, limit: 50 }),
+      getSessionBreakdown({
+        range: rangeType.value,
+        limit: 50,
+        user_id: filterUserId.value
+      })
+    ])
+    if (slowRes.status === 'fulfilled' && slowRes.value) {
+      slowCallsData.value = slowRes.value.items || []
+      if (slowRes.value.threshold_ms) slowThresholdMs.value = slowRes.value.threshold_ms
+    }
+    if (userRes.status === 'fulfilled' && userRes.value) {
+      userBreakdownData.value = userRes.value.users || []
+    }
+    if (sessionRes.status === 'fulfilled' && sessionRes.value) {
+      sessionBreakdownData.value = sessionRes.value.sessions || []
+    }
+  } catch (err) {
+    console.error('获取下钻分析数据失败:', err)
+  } finally {
+    drillLoading.value = false
+  }
+}
+
 const fetchAll = async () => {
-  await Promise.allSettled([loadOverview(), loadModelDistribution(), loadCalls()])
+  await Promise.allSettled([
+    loadOverview(),
+    loadModelDistribution(),
+    loadTokenSummary(),
+    loadDrilldownData(),
+    loadCalls()
+  ])
 }
 
 const refreshMonitor = async () => {
@@ -192,6 +277,57 @@ const onFilterChange = () => {
 const onPageChange = (page) => {
   currentPage.value = page
   loadCalls()
+}
+
+const handleSelectUser = (userId) => {
+  filterUserId.value = filterUserId.value === userId ? '' : userId
+  filterSessionId.value = ''
+  currentPage.value = 1
+  loadCalls()
+}
+
+const handleSelectSession = (sessionId) => {
+  filterSessionId.value = filterSessionId.value === sessionId ? '' : sessionId
+  currentPage.value = 1
+  loadCalls()
+}
+
+const handleClearDrillFilter = () => {
+  filterUserId.value = ''
+  filterSessionId.value = ''
+  currentPage.value = 1
+  loadCalls()
+}
+
+const handleExportCsv = () => {
+  const rows = callLogs.value?.items || []
+  if (!rows.length) {
+    ElMessage.warning('当前筛选结果为空，暂无数据可导出')
+    return
+  }
+  exportCallsCsv(rows)
+  ElMessage.success(`已导出当前 ${rows.length} 条调用流水（不含金额）`)
+}
+
+const handleCleanupConfirm = async (retentionDays) => {
+  if (retentionDays === 0) {
+    cleanupDialogVisible.value = false
+    ElMessage.info('已设为 0：关闭自动清理，未删除任何记录')
+    return
+  }
+  cleanupLoading.value = true
+  try {
+    const res = await cleanupLogs({ retention_days: retentionDays, confirm: true })
+    cleanupDialogVisible.value = false
+    ElMessage.success(
+      `清理完成：删除 ${res?.deleted ?? 0} 条过期日志（保留最近 ${retentionDays} 天）`
+    )
+    await fetchAll()
+  } catch (err) {
+    ElMessage.error(`清理失败：${err?.response?.data?.detail || err.message || '未知错误'}`)
+  } finally {
+    cleanupLoading.value = false
+  }
 }
 
 watch(isAdmin, (newVal) => {
@@ -250,6 +386,16 @@ onMounted(() => {
           </button>
         </div>
 
+        <!-- 管理员：清理过期日志 -->
+        <button
+          v-if="isAdmin"
+          class="btn-ghost-sm"
+          title="清理过期调用日志"
+          @click="cleanupDialogVisible = true"
+        >
+          <span>🧹 清理日志</span>
+        </button>
+
         <!-- 刷新按钮 -->
         <button
           class="btn-primary-sm mon-refresh-btn"
@@ -264,7 +410,7 @@ onMounted(() => {
     </div>
 
     <!-- 1. 概览指标卡组件 -->
-    <MonitorStatCards :cards="statCards" />
+    <MonitorStatCards :cards="statCards" @export-csv="handleExportCsv" />
 
     <!-- 2. 中部图表区：趋势折线图 (ECharts) + 模型分布条 -->
     <div class="mon-chart-grid">
@@ -279,15 +425,41 @@ onMounted(() => {
       />
     </div>
 
+    <!-- 2.5 多维下钻分析面板 (慢调用 / 用户 / 会话) -->
+    <MonitorDrilldownPanel
+      :slow-calls="slowCallsData"
+      :user-breakdown="userBreakdownData"
+      :session-breakdown="sessionBreakdownData"
+      :threshold-ms="slowThresholdMs"
+      :is-admin="isAdmin"
+      :selected-user-id="filterUserId"
+      :selected-session-id="filterSessionId"
+      :loading="drillLoading"
+      @select-user="handleSelectUser"
+      @select-session="handleSelectSession"
+    />
+
     <!-- 3. 底部流水表格组件 (Element Plus el-table + el-pagination) -->
     <MonitorCallTable
       v-model:status-filter="filterStatus"
       v-model:model-filter="filterModel"
       :call-logs="callLogs"
       :available-models="availableModels"
+      :filter-user-id="filterUserId"
+      :filter-session-id="filterSessionId"
       :loading="loading"
       @filter-change="onFilterChange"
       @page-change="onPageChange"
+      @clear-drill-filter="handleClearDrillFilter"
+      @export-csv="handleExportCsv"
+    />
+
+    <!-- 日志清理二次确认弹窗 -->
+    <MonitorCleanupDialog
+      v-model:visible="cleanupDialogVisible"
+      :loading="cleanupLoading"
+      :total-logs="overviewData.total_calls"
+      @confirm="handleCleanupConfirm"
     />
 
     <!-- 4. 底部权限说明 -->
@@ -394,6 +566,26 @@ onMounted(() => {
 .btn-primary-sm:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.btn-ghost-sm {
+  background: transparent;
+  color: var(--text-secondary, #94a3b8);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-ghost-sm:hover {
+  background: var(--bg-tertiary, #334155);
+  color: var(--text-primary, #f8fafc);
 }
 
 .refresh-icon {

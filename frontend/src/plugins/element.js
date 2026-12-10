@@ -6,6 +6,7 @@ import 'element-plus/theme-chalk/dark/css-vars.css'
 import {
   ElButton,
   ElInput,
+  ElInputNumber,
   ElSelect,
   ElOption,
   ElContainer,
@@ -81,6 +82,7 @@ import {
 const components = [
   ElButton,
   ElInput,
+  ElInputNumber,
   ElSelect,
   ElOption,
   ElContainer,
@@ -171,6 +173,7 @@ export function setupElementPlus(app) {
 export {
   ElButton,
   ElInput,
+  ElInputNumber,
   ElSelect,
   ElOption,
   ElContainer,

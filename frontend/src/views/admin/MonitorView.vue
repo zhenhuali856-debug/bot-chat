@@ -3,14 +3,18 @@ import { computed, onMounted, ref, watch } from 'vue'
 import {
   cleanupLogs,
   exportCallsCsv,
+  getAlertConfig,
   getMonitorCalls,
   getMonitorModelDistribution,
   getMonitorOverview,
   getSessionBreakdown,
   getSlowCalls,
   getTokenSummary,
-  getUserBreakdown
+  getUserBreakdown,
+  updateAlertConfig
 } from '../../api/monitor'
+import MonitorAlertBanner from '../../components/admin/MonitorAlertBanner.vue'
+import MonitorAlertConfigDialog from '../../components/admin/MonitorAlertConfigDialog.vue'
 import MonitorCallTable from '../../components/admin/MonitorCallTable.vue'
 import MonitorCleanupDialog from '../../components/admin/MonitorCleanupDialog.vue'
 import MonitorDrilldownPanel from '../../components/admin/MonitorDrilldownPanel.vue'
@@ -43,6 +47,9 @@ const drillLoading = ref(false)
 const refreshing = ref(false)
 const cleanupDialogVisible = ref(false)
 const cleanupLoading = ref(false)
+const alertConfigDialogVisible = ref(false)
+const alertConfigLoading = ref(false)
+const alertConfig = ref({ error_rate: 5.0, duration_ms: 8000, using_default: false })
 
 // 数据源
 const overviewData = ref({
@@ -99,6 +106,10 @@ const statCards = computed(() => {
       : String(ov.total_tokens || 0)
   const durationVal = ((ov.avg_duration_ms || 0) / 1000).toFixed(1) + 's'
 
+  const alerts = ov.alerts || []
+  const isErrorAlert = alerts.some((a) => a.type === 'error_rate')
+  const isDurationAlert = alerts.some((a) => a.type === 'duration_ms')
+
   return [
     {
       label: '调用总数',
@@ -114,7 +125,8 @@ const statCards = computed(() => {
       ic: '✅',
       trend: `失败率 ${ov.failure_rate || 0}%`,
       isSuccess: true,
-      isFail: (ov.error_calls || 0) > 0
+      isFail: (ov.error_calls || 0) > 0,
+      isAlertOver: isErrorAlert
     },
     {
       label: '总 Token',
@@ -130,7 +142,8 @@ const statCards = computed(() => {
       ic: '⏱️',
       trend: '每次调用',
       isSuccess: false,
-      isFail: false
+      isFail: false,
+      isAlertOver: isDurationAlert
     },
     {
       label: 'Token 用量',
@@ -235,13 +248,23 @@ const loadDrilldownData = async () => {
   }
 }
 
+const loadAlertConfig = async () => {
+  try {
+    const res = await getAlertConfig()
+    if (res) alertConfig.value = res
+  } catch {
+    alertConfig.value = { error_rate: 5.0, duration_ms: 8000, using_default: true }
+  }
+}
+
 const fetchAll = async () => {
   await Promise.allSettled([
     loadOverview(),
     loadModelDistribution(),
     loadTokenSummary(),
     loadDrilldownData(),
-    loadCalls()
+    loadCalls(),
+    loadAlertConfig()
   ])
 }
 
@@ -307,6 +330,32 @@ const handleExportCsv = () => {
   }
   exportCallsCsv(rows)
   ElMessage.success(`已导出当前 ${rows.length} 条调用流水（不含金额）`)
+}
+
+const handleSelectAlert = (alert) => {
+  if (alert?.type === 'error_rate') {
+    filterStatus.value = 'error'
+    currentPage.value = 1
+    loadCalls()
+    ElMessage.info('已为您筛选 error 状态调用明细')
+  } else if (alert?.type === 'duration_ms') {
+    ElMessage.info('请在下方「下钻分析 · 慢调用排行」查看高耗时请求')
+  }
+}
+
+const handleSaveAlertConfig = async (payload) => {
+  alertConfigLoading.value = true
+  try {
+    const res = await updateAlertConfig(payload)
+    if (res) alertConfig.value = res
+    alertConfigDialogVisible.value = false
+    ElMessage.success('告警阈值配置已保存并即时生效')
+    await loadOverview()
+  } catch (err) {
+    ElMessage.error(`保存失败：${err?.response?.data?.detail || err.message || '参数不合法'}`)
+  } finally {
+    alertConfigLoading.value = false
+  }
 }
 
 const handleCleanupConfirm = async (retentionDays) => {
@@ -386,6 +435,16 @@ onMounted(() => {
           </button>
         </div>
 
+        <!-- 管理员：告警阈值配置 -->
+        <button
+          v-if="isAdmin"
+          class="btn-ghost-sm"
+          title="配置错误率与耗时告警阈值"
+          @click="alertConfigDialogVisible = true"
+        >
+          <span>⚙️ 告警阈值</span>
+        </button>
+
         <!-- 管理员：清理过期日志 -->
         <button
           v-if="isAdmin"
@@ -408,6 +467,14 @@ onMounted(() => {
         </button>
       </div>
     </div>
+
+    <!-- 0. 迭代3：阈值告警横幅（仅 admin 全站视图且有超标项时展示） -->
+    <MonitorAlertBanner
+      v-if="isAdmin && scopeType === 'all'"
+      :alerts="overviewData.alerts || []"
+      :using-default="Boolean(alertConfig.using_default)"
+      @select-alert="handleSelectAlert"
+    />
 
     <!-- 1. 概览指标卡组件 -->
     <MonitorStatCards :cards="statCards" @export-csv="handleExportCsv" />
@@ -460,6 +527,14 @@ onMounted(() => {
       :loading="cleanupLoading"
       :total-logs="overviewData.total_calls"
       @confirm="handleCleanupConfirm"
+    />
+
+    <!-- 迭代3：告警阈值设置弹窗 -->
+    <MonitorAlertConfigDialog
+      v-model:visible="alertConfigDialogVisible"
+      :loading="alertConfigLoading"
+      :config="alertConfig"
+      @save="handleSaveAlertConfig"
     />
 
     <!-- 4. 底部权限说明 -->

@@ -16,11 +16,12 @@ const emit = defineEmits(['export-csv'])
       v-for="(c, idx) in cards"
       :key="idx"
       class="stat-card"
-      :class="{ 'token-card': c.isTokenCard }"
+      :class="{ 'token-card': c.isTokenCard, 'alert-over': c.isAlertOver }"
     >
       <div class="sc-top">
         <span class="sc-label">{{ c.label }}</span>
-        <span v-if="c.isTokenCard" class="token-badge">API 返回</span>
+        <span v-if="c.isAlertOver" class="alert-badge">超标</span>
+        <span v-else-if="c.isTokenCard" class="token-badge">API 返回</span>
         <span v-else class="sc-ic">{{ c.ic }}</span>
       </div>
 
@@ -102,6 +103,21 @@ const emit = defineEmits(['export-csv'])
 
 .stat-card.token-card .sc-val {
   color: #c4b5fd;
+}
+
+.stat-card.alert-over {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: linear-gradient(135deg, rgba(127, 29, 29, 0.25), rgba(30, 41, 59, 0.9));
+}
+
+.alert-badge {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 99px;
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.45);
 }
 
 .token-badge {

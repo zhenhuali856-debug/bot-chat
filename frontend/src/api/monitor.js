@@ -54,6 +54,14 @@ export const cleanupLogs = ({ retention_days = 90, confirm = true } = {}) =>
     body: JSON.stringify({ retention_days, confirm })
   })
 
+export const getAlertConfig = () => request('/monitor/alert-config')
+
+export const updateAlertConfig = ({ error_rate, duration_ms } = {}) =>
+  request('/monitor/alert-config', {
+    method: 'PUT',
+    body: JSON.stringify({ error_rate, duration_ms })
+  })
+
 export const getMonitorCalls = ({
   page = 1,
   size = 20,

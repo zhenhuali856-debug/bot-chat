@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from app.core.auth import get_current_user, require_admin
 from app.core.memory import memory_manager
+from app.stores.monitor import DEFAULT_ALERT_THRESHOLDS
 
 router = APIRouter(prefix="/api/monitor", tags=["monitor"])
 
@@ -36,7 +37,14 @@ async def monitor_overview_endpoint(
     """
     uid = _resolve_monitor_user_filter(current_user, scope)
     clean_range = "30d" if range == "30d" else "7d"
-    return memory_manager.get_monitor_overview(range_type=clean_range, user_id=uid)
+    overview = memory_manager.get_monitor_overview(range_type=clean_range, user_id=uid)
+    is_admin_all = current_user.get("role") == "admin" and uid is None
+    overview["alerts"] = memory_manager.evaluate_alerts(
+        overview=overview,
+        range_type=clean_range,
+        is_admin_all_scope=is_admin_all,
+    )
+    return overview
 
 
 @router.get("/token-summary")
@@ -184,3 +192,37 @@ async def monitor_calls_endpoint(
         user_id=target_uid,
         session_id=session_id,
     )
+
+
+class AlertConfigPayload(BaseModel):
+    error_rate: Optional[float] = None
+    duration_ms: Optional[int] = None
+
+
+@router.get("/alert-config")
+async def monitor_get_alert_config_endpoint(
+    current_user=Depends(get_current_user),
+):
+    """
+    获取告警阈值配置：admin 返回真实配置，member 返回默认值（不暴露实际配置）
+    """
+    if current_user.get("role") != "admin":
+        return {**DEFAULT_ALERT_THRESHOLDS, "using_default": True}
+    return memory_manager.get_alert_config()
+
+
+@router.put("/alert-config")
+async def monitor_update_alert_config_endpoint(
+    payload: AlertConfigPayload,
+    current_admin=Depends(require_admin),
+):
+    """
+    更新告警阈值配置（仅管理员可操作）
+    """
+    try:
+        return memory_manager.update_alert_config(
+            error_rate=payload.error_rate,
+            duration_ms=payload.duration_ms,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))

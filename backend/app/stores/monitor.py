@@ -1,8 +1,14 @@
 import datetime
+import json
 import time
 import uuid
 from typing import Any, Dict, List, Optional
 from app.stores.base import BaseStore
+
+DEFAULT_ALERT_THRESHOLDS: Dict[str, Any] = {
+    "error_rate": 5.0,
+    "duration_ms": 8000,
+}
 
 MODEL_COLOR_MAP = {
     "deepseek-chat": "linear-gradient(135deg,#3b82f6,#8b5cf6)",
@@ -657,4 +663,109 @@ class MonitorStore(BaseStore):
             "total_pages": total_pages,
             "items": items,
         }
+
+    # ---------- 迭代 3：阈值告警配置与实时评估 ----------
+
+    def get_alert_config(self) -> Dict[str, Any]:
+        """读取全局告警阈值配置（bot_settings.monitor_alert_thresholds），异常时回退默认值"""
+        try:
+            with self._get_conn() as conn:
+                row = conn.execute(
+                    "SELECT value FROM bot_settings WHERE user_id = '__global__' AND key = 'monitor_alert_thresholds'"
+                ).fetchone()
+                if row and row["value"]:
+                    parsed = json.loads(row["value"])
+                    return {
+                        "error_rate": float(parsed.get("error_rate", DEFAULT_ALERT_THRESHOLDS["error_rate"])),
+                        "duration_ms": int(parsed.get("duration_ms", DEFAULT_ALERT_THRESHOLDS["duration_ms"])),
+                        "using_default": False,
+                    }
+        except Exception:
+            pass
+        return {**DEFAULT_ALERT_THRESHOLDS, "using_default": True}
+
+    def update_alert_config(
+        self,
+        error_rate: Optional[float] = None,
+        duration_ms: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """更新全局告警阈值配置，持久化至 bot_settings"""
+        current = self.get_alert_config()
+        new_error_rate = float(current["error_rate"]) if error_rate is None else float(error_rate)
+        new_duration_ms = int(current["duration_ms"]) if duration_ms is None else int(duration_ms)
+
+        if not (0.0 <= new_error_rate <= 100.0):
+            raise ValueError("错误率阈值必须在 0 到 100 之间")
+        if new_duration_ms != 0 and not (1000 <= new_duration_ms <= 120000):
+            raise ValueError("平均耗时阈值必须为 0（关闭）或在 1000 到 120000 ms 之间")
+
+        payload = {
+            "error_rate": round(new_error_rate, 1),
+            "duration_ms": new_duration_ms,
+        }
+        with self._get_conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO bot_settings (user_id, key, value)
+                VALUES ('__global__', 'monitor_alert_thresholds', ?)
+                ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value
+                """,
+                (json.dumps(payload),),
+            )
+            conn.commit()
+        return {**payload, "using_default": False}
+
+    def evaluate_alerts(
+        self,
+        overview: Dict[str, Any],
+        range_type: str = "7d",
+        is_admin_all_scope: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """
+        基于 /overview 实时评估告警（方案 A）：
+        - 仅 admin 全站视图判定；member 个人视图返回 []
+        - 调用数为 0 时不判定告警
+        - 严格大于（>）阈值才触发；阈值为 0 表示关闭
+        """
+        if not is_admin_all_scope or int(overview.get("total_calls") or 0) == 0:
+            return []
+
+        cfg = self.get_alert_config()
+        alerts: List[Dict[str, Any]] = []
+
+        err_thr = float(cfg.get("error_rate", 5.0))
+        cur_err = float(overview.get("failure_rate") or 0.0)
+        if err_thr > 0 and cur_err > err_thr:
+            exceed_pct = round(((cur_err - err_thr) / err_thr) * 100, 1)
+            alerts.append(
+                {
+                    "type": "error_rate",
+                    "label": "错误率",
+                    "current": cur_err,
+                    "threshold": err_thr,
+                    "unit": "%",
+                    "window": range_type,
+                    "exceed_pct": exceed_pct,
+                    "severity": "red",
+                }
+            )
+
+        dur_thr = int(cfg.get("duration_ms", 8000))
+        cur_dur = int(overview.get("avg_duration_ms") or 0)
+        if dur_thr > 0 and cur_dur > dur_thr:
+            exceed_pct = round(((cur_dur - dur_thr) / dur_thr) * 100, 1)
+            alerts.append(
+                {
+                    "type": "duration_ms",
+                    "label": "平均耗时",
+                    "current": cur_dur,
+                    "threshold": dur_thr,
+                    "unit": "ms",
+                    "window": range_type,
+                    "exceed_pct": exceed_pct,
+                    "severity": "amber",
+                }
+            )
+
+        return alerts
 

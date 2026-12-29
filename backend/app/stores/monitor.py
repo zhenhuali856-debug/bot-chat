@@ -500,8 +500,14 @@ class MonitorStore(BaseStore):
                 f"""
                 SELECT
                     c.session_id,
-                    COALESCE(s.title, '未命名会话') AS session_title,
-                    COALESCE(w.title, '独立会话') AS work_title,
+                    COALESCE(
+                        s.title,
+                        CASE
+                            WHEN ch.name IS NOT NULL THEN '🎭 ' || ch.name || '（角色对话）'
+                            ELSE '未命名会话'
+                        END
+                    ) AS session_title,
+                    COALESCE(w.title, rw.title, '独立会话') AS work_title,
                     c.user_id,
                     COUNT(*) AS calls,
                     COALESCE(SUM(c.prompt_tokens), 0) AS prompt_tokens,
@@ -510,6 +516,9 @@ class MonitorStore(BaseStore):
                 FROM api_call_logs c
                 LEFT JOIN sessions s ON c.session_id = s.id
                 LEFT JOIN works w ON s.work_id = w.id
+                LEFT JOIN role_chat_sessions rcs ON c.session_id = rcs.id
+                LEFT JOIN characters ch ON rcs.character_id = ch.id
+                LEFT JOIN works rw ON rcs.work_id = rw.id
                 {where_sql}
                 GROUP BY c.session_id
                 ORDER BY total_tokens DESC, calls DESC

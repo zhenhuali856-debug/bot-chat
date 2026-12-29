@@ -11,6 +11,7 @@ const { currentUser, multiUserMode, isAdmin, toggleMultiUserMode } = useAuthStor
 const activeSubPage = computed(() => {
   if (route.path.startsWith('/admin/users')) return 'user'
   if (route.path.startsWith('/admin/monitor')) return 'monitor'
+  if (route.path.startsWith('/admin/role-arch')) return 'arch'
   return 'dash'
 })
 
@@ -33,6 +34,8 @@ const switchPage = (page) => {
     router.push('/admin/users')
   } else if (page === 'monitor') {
     router.push('/admin/monitor')
+  } else if (page === 'arch') {
+    router.push('/admin/role-arch')
   } else {
     router.push('/admin/dashboard')
   }
@@ -107,6 +110,14 @@ watch(isAdmin, (val) => {
           <span class="asn-ic">👥</span>
           <span>用户管理</span>
           <span v-if="!isAdmin" class="asn-lock">🔒</span>
+        </div>
+        <div
+          class="as-nav-item"
+          :class="{ active: activeSubPage === 'arch' }"
+          @click="switchPage('arch')"
+        >
+          <span class="asn-ic">🧩</span>
+          <span>角色态架构</span>
         </div>
       </div>
 

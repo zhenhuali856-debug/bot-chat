@@ -210,9 +210,24 @@ class CharactersStore(BaseStore):
     def delete_character(
         self, char_id: str, user_id: Optional[str] = None
     ) -> bool:
-        """删除单个角色卡"""
+        """删除单个角色卡，并级联清理其关联的角色聊天孤儿会话与消息（第2期 G-02）"""
         with self._get_connection() as conn:
             cursor = conn.cursor()
+            if user_id:
+                cursor.execute(
+                    "SELECT id FROM role_chat_sessions WHERE character_id = ? AND user_id = ?",
+                    (char_id, user_id),
+                )
+            else:
+                cursor.execute(
+                    "SELECT id FROM role_chat_sessions WHERE character_id = ?",
+                    (char_id,),
+                )
+            sess_ids = [r[0] for r in cursor.fetchall()]
+            for sid in sess_ids:
+                cursor.execute("DELETE FROM role_chat_messages WHERE session_id = ?", (sid,))
+                cursor.execute("DELETE FROM role_chat_sessions WHERE id = ?", (sid,))
+
             if user_id:
                 cursor.execute(
                     "DELETE FROM characters WHERE id = ? AND user_id = ?",

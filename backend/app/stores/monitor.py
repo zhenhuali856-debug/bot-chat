@@ -15,6 +15,7 @@ MODEL_COLOR_MAP = {
     "deepseek-reasoner": "linear-gradient(135deg,#6366f1,#a855f7)",
     "glm-4-flash": "linear-gradient(135deg,#10b981,#059669)",
     "glm-4": "linear-gradient(135deg,#059669,#047857)",
+    "gemini-helium": "linear-gradient(135deg,#a855f7,#ec4899)",
     "gemini-4-hydrogen": "linear-gradient(135deg,#38bdf8,#0284c7)",
     "gemini-4-neon": "linear-gradient(135deg,#2dd4bf,#0d9488)",
     "gemini-4-argon": "linear-gradient(135deg,#fb923c,#ea580c)",

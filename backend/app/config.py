@@ -51,6 +51,11 @@ AVAILABLE_MODELS: List[Dict[str, Any]] = [
         "description": "智谱新一代高智能旗舰模型，擅长复杂推理、长文本理解与高阶任务",
     },
     {
+        "id": "gemini-helium",
+        "name": "Gemini Helium (最新思考推理)",
+        "description": "Google Gemini Helium 推理模型，具备强逻辑与角色演绎能力，适合深度剧情构思与人物对话",
+    },
+    {
         "id": "gemini-3.6-flash",
         "name": "Gemini 3.6 Flash (均衡主力)",
         "description": "Google Gemini 3.6 Flash 模型，兼顾创作质量与响应速度，适合日常长篇创作与多轮对话",

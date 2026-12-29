@@ -44,12 +44,6 @@ const routes = [
         name: 'admin-users',
         component: () => import('../views/admin/UserAdminView.vue'),
         meta: { tab: 'admin', title: '用户管理', requiresAdmin: true }
-      },
-      {
-        path: 'role-arch',
-        name: 'admin-role-arch',
-        component: () => import('../views/admin/RoleArchView.vue'),
-        meta: { tab: 'admin', title: '角色态架构' }
       }
     ]
   },

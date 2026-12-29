@@ -19,7 +19,7 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_BASE_URL = os.environ.get(
     "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"
 ).strip()
-GEMINI_DEFAULT_MODEL = os.environ.get("GEMINI_DEFAULT_MODEL", "gemini-3.8-flash").strip()
+GEMINI_DEFAULT_MODEL = os.environ.get("GEMINI_DEFAULT_MODEL", "gemini-helium").strip()
 
 PORT = int(os.environ.get("PORT", 8000))
 
@@ -30,6 +30,11 @@ DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "chat_memory.
 MONITOR_LOG_RETENTION_DAYS = int(os.environ.get("MONITOR_LOG_RETENTION_DAYS", "90"))
 
 AVAILABLE_MODELS: List[Dict[str, Any]] = [
+    {
+        "id": "gemini-helium",
+        "name": "Gemini Helium (最新思考推理)",
+        "description": "Google Gemini Helium 推理模型，具备强逻辑与角色演绎能力，适合深度剧情构思与人物对话",
+    },
     {
         "id": "deepseek-chat",
         "name": "DeepSeek V3 (通用对话)",
@@ -50,11 +55,7 @@ AVAILABLE_MODELS: List[Dict[str, Any]] = [
         "name": "智谱 GLM-4-Plus (旗舰模型)",
         "description": "智谱新一代高智能旗舰模型，擅长复杂推理、长文本理解与高阶任务",
     },
-    {
-        "id": "gemini-helium",
-        "name": "Gemini Helium (最新思考推理)",
-        "description": "Google Gemini Helium 推理模型，具备强逻辑与角色演绎能力，适合深度剧情构思与人物对话",
-    },
+    
     {
         "id": "gemini-3.6-flash",
         "name": "Gemini 3.6 Flash (均衡主力)",

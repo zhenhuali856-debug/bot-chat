@@ -6,6 +6,8 @@ from app.config import (
     DEEPSEEK_BASE_URL,
     DEEPSEEK_DEFAULT_MODEL,
     GEMINI_API_KEY,
+    GEMINI_BASE_URL,
+    GEMINI_DEFAULT_MODEL,
     GENRE_TEMPLATES,
     ZHIPU_API_KEY,
 )
@@ -23,14 +25,17 @@ async def health_check():
     zhipu_key = os.environ.get("ZHIPU_API_KEY", ZHIPU_API_KEY).strip()
     gemini_key = os.environ.get("GEMINI_API_KEY", GEMINI_API_KEY).strip()
     has_api_key = bool(deepseek_key or zhipu_key or gemini_key)
+    gemini_model = os.environ.get("GEMINI_DEFAULT_MODEL", GEMINI_DEFAULT_MODEL).strip() or "gemini-helium"
+    deepseek_model = os.environ.get("DEEPSEEK_DEFAULT_MODEL", DEEPSEEK_DEFAULT_MODEL).strip() or "deepseek-chat"
+    default_model = gemini_model if gemini_key else deepseek_model
     return {
         "status": "ok",
         "has_api_key": has_api_key,
         "has_deepseek_key": bool(deepseek_key),
         "has_zhipu_key": bool(zhipu_key),
         "has_gemini_key": bool(gemini_key),
-        "default_model": os.environ.get("DEEPSEEK_DEFAULT_MODEL", DEEPSEEK_DEFAULT_MODEL),
-        "base_url": os.environ.get("DEEPSEEK_BASE_URL", DEEPSEEK_BASE_URL),
+        "default_model": default_model,
+        "base_url": os.environ.get("GEMINI_BASE_URL", GEMINI_BASE_URL) if gemini_key else os.environ.get("DEEPSEEK_BASE_URL", DEEPSEEK_BASE_URL),
         "multi_user_mode": memory_manager.is_multi_user_mode(),
     }
 

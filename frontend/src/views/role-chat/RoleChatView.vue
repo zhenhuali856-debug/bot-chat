@@ -66,14 +66,17 @@ const initModelSelection = async () => {
     const list = modelsRes?.models || []
     models.value = list
     if (!selectedModel.value && list.length > 0) {
-      if (healthRes?.has_deepseek_key) {
+      if (healthRes?.has_gemini_key) {
+        const gem =
+          list.find((m) => m.id === healthRes.default_model) ||
+          list.find((m) => m.id === 'gemini-helium') ||
+          list.find((m) => m.id.includes('gemini'))
+        selectedModel.value = gem ? gem.id : list[0].id
+      } else if (healthRes?.has_deepseek_key) {
         selectedModel.value = healthRes.default_model || list[0].id
       } else if (healthRes?.has_zhipu_key) {
         const glm = list.find((m) => m.id.includes('glm'))
         selectedModel.value = glm ? glm.id : list[0].id
-      } else if (healthRes?.has_gemini_key) {
-        const gem = list.find((m) => m.id === 'gemini-3.5-flash-lite') || list.find((m) => m.id.includes('gemini'))
-        selectedModel.value = gem ? gem.id : list[0].id
       } else {
         selectedModel.value = list[0].id
       }

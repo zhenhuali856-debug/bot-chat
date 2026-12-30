@@ -4,7 +4,7 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 const props = defineProps({
   activeTab: {
     type: String,
-    default: 'create' // 'create' | 'role' | 'admin'
+    default: 'create' // 'create' | 'role' | 'video' | 'admin'
   },
   currentUser: {
     type: Object,
@@ -94,6 +94,14 @@ onBeforeUnmount(() => {
         @click="emit('update:activeTab', 'role')"
       >
         🎭 角色素材 · 对话
+      </button>
+      <button
+        type="button"
+        class="gt-tab"
+        :class="{ active: activeTab === 'video' }"
+        @click="emit('update:activeTab', 'video')"
+      >
+        🎬 短视频提示词
       </button>
       <button
         type="button"

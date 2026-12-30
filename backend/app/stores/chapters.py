@@ -228,6 +228,9 @@ class ChaptersStore(BaseStore):
             cursor.execute(
                 "DELETE FROM chapter_versions WHERE chapter_id = ?", (chapter_id,)
             )
+            cursor.execute(
+                "DELETE FROM video_prompt_scripts WHERE chapter_id = ?", (chapter_id,)
+            )
             cursor.execute("DELETE FROM chapters WHERE id = ?", (chapter_id,))
             deleted = cursor.rowcount > 0
             conn.commit()

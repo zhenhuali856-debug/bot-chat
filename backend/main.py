@@ -21,6 +21,7 @@ from app.routers import (
     stats,
     sync,
     system,
+    video_prompts,
     works,
 )
 
@@ -104,6 +105,7 @@ app.include_router(prompt_files.router)
 app.include_router(sync.router)
 app.include_router(chat.router)
 app.include_router(role_chat.router)
+app.include_router(video_prompts.router)
 
 
 if __name__ == "__main__":

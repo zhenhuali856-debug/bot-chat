@@ -12,6 +12,7 @@ from app.stores.prompts import PromptsStore
 from app.stores.role_chat import RoleChatStore
 from app.stores.sessions import SessionsStore
 from app.stores.stats import StatsStore
+from app.stores.video_prompts import VideoPromptsStore
 from app.stores.users import (
     BUSINESS_TABLES,
     DEFAULT_BOT_NICKNAME,
@@ -27,6 +28,7 @@ class SessionMemoryManager(
     StatsStore,
     MonitorStore,
     RoleChatStore,
+    VideoPromptsStore,
     WorksStore,
     ChaptersStore,
     CharactersStore,

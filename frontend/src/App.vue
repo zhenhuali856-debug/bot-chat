@@ -26,12 +26,14 @@ const activeMainTab = computed({
   get: () => {
     if (route.meta?.tab === 'admin') return 'admin'
     if (route.meta?.tab === 'role') return 'role'
+    if (route.meta?.tab === 'video') return 'video'
     return 'create'
   },
   set: (tab) => {
     let target = '/workspace'
     if (tab === 'admin') target = '/admin/dashboard'
     else if (tab === 'role') target = '/role-chat'
+    else if (tab === 'video') target = '/video-prompts'
     if (route.path !== target) {
       router.push(target)
     }
@@ -60,7 +62,7 @@ onMounted(() => {
     <!-- 路由视图舞台（创作工作台保留状态缓存，后台管理按路由动态渲染） -->
     <div class="view-stage">
       <router-view v-slot="{ Component }">
-        <keep-alive include="WorkspaceView,RoleChatView">
+        <keep-alive include="WorkspaceView,RoleChatView,VideoPromptView">
           <component :is="Component" />
         </keep-alive>
       </router-view>

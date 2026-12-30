@@ -18,6 +18,7 @@ frontend/src/
 │   ├── system.js                 # 系统健康、模型、人设与同步接口
 │   ├── works.js                  # 作品、正文章节、版本、角色卡与素材库
 │   ├── roleChat.js               # 角色素材平台（角色会话、认知锚点与第一人称对话流）
+│   ├── videoPrompts.js           # 短视频提示词平台（作品章节树、实时 Prompt 预览与分镜流）
 │   └── index.js                  # 统一聚合导出入口
 │
 ├── views/                        # 【页面路由视图层】只放顶层页面组件，按业务模块划分子文件夹
@@ -28,6 +29,8 @@ frontend/src/
 │   │   └── UserAdminView.vue     # 用户与权限管理主页面（调度用户表格与弹窗）
 │   ├── role-chat/                # 角色素材平台模块页面
 │   │   └── RoleChatView.vue      # 角色对话主视图（协调角色列表、对话面板与三类抽屉）
+│   ├── video-prompts/            # 短视频提示词平台模块页面
+│   │   └── VideoPromptView.vue   # 短视频分镜主视图（协调章节树、参数条、分镜卡片与提示词抽屉）
 │   └── workspace/                # 创作工作台模块页面
 │       └── WorkspaceView.vue     # 创作工作台主页面（双栏写作、对话与抽屉）
 │
@@ -52,6 +55,12 @@ frontend/src/
 │   │   ├── RoleProfileDrawer.vue # 角色资料、事实层与三条边界只读抽屉
 │   │   ├── RolePromptDrawer.vue  # 实时填充 System Prompt 预览与验收抽屉
 │   │   └── RoleAnchorDrawer.vue  # 认知锚点章节时期切换抽屉
+│   ├── video-prompts/            # 短视频提示词平台专属子组件
+│   │   ├── VideoChapterTree.vue  # 左侧作品/章节只读树与已生成分镜标记
+│   │   ├── VideoParamBar.vue     # 顶部镜头数/视觉基调/模型/一致性锚开关参数条
+│   │   ├── VideoResultStage.vue  # 右侧五态展示舞台（空态/流式/报错/分镜卡片与导出栏）
+│   │   ├── VideoShotCard.vue     # 可折叠单镜提示词卡片（含逐镜编辑与独立复制）
+│   │   └── VideoPromptDrawer.vue # 实时填充 System Prompt 预览与 AC 验收抽屉
 │   ├── admin/                    # 后台管理细粒度解耦子组件（按视图内功能区拆解）
 │   │   ├── MonitorStatCards.vue  # 运营监控 4 核心指标概览卡
 │   │   ├── MonitorTrendChart.vue # 运营监控调用与成功双线趋势图（基于 ECharts）

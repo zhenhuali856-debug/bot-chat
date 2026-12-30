@@ -505,10 +505,11 @@ class MonitorStore(BaseStore):
                         s.title,
                         CASE
                             WHEN ch.name IS NOT NULL THEN '🎭 ' || ch.name || '（角色对话）'
+                            WHEN vch.title IS NOT NULL THEN '🎬 短视频分镜 · ' || vch.title
                             ELSE '未命名会话'
                         END
                     ) AS session_title,
-                    COALESCE(w.title, rw.title, '独立会话') AS work_title,
+                    COALESCE(w.title, rw.title, vw.title, '独立会话') AS work_title,
                     c.user_id,
                     COUNT(*) AS calls,
                     COALESCE(SUM(c.prompt_tokens), 0) AS prompt_tokens,
@@ -520,6 +521,8 @@ class MonitorStore(BaseStore):
                 LEFT JOIN role_chat_sessions rcs ON c.session_id = rcs.id
                 LEFT JOIN characters ch ON rcs.character_id = ch.id
                 LEFT JOIN works rw ON rcs.work_id = rw.id
+                LEFT JOIN chapters vch ON c.session_id = 'video:' || vch.id
+                LEFT JOIN works vw ON vch.work_id = vw.id
                 {where_sql}
                 GROUP BY c.session_id
                 ORDER BY total_tokens DESC, calls DESC

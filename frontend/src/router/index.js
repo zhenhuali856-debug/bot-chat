@@ -21,6 +21,12 @@ const routes = [
     meta: { tab: 'role', title: '角色素材 · 对话' }
   },
   {
+    path: '/video-prompts',
+    name: 'video-prompts',
+    component: () => import('../views/video-prompts/VideoPromptView.vue'),
+    meta: { tab: 'video', title: '短视频提示词' }
+  },
+  {
     path: '/admin',
     name: 'admin',
     component: () => import('../views/admin/AdminLayout.vue'),

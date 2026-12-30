@@ -32,13 +32,15 @@ class VideoPromptPreviewRequest(BaseModel):
 
 class VideoPromptStreamRequest(VideoPromptPreviewRequest):
     model: Optional[str] = None
-    temperature: float = 0.6
+    temperature: float = Field(0.6, ge=0.0, le=1.5)
 
 
 class SaveVideoShotsRequest(BaseModel):
     shots: List[Dict[str, Any]]
+    requested_shot_count: Optional[int] = Field(default=None, ge=1, le=30)
     shot_duration: str = "5~8 秒"
     video_style: str = "写实电影感"
+    temperature: float = Field(0.6, ge=0.0, le=1.5)
     inject_characters: bool = True
     inject_materials: bool = True
 
@@ -153,8 +155,10 @@ async def save_edited_video_shots(
         raw_markdown=raw_md,
         shots=normalized_shots,
         shot_count=len(normalized_shots),
+        requested_shot_count=req.requested_shot_count or detail["params"].get("requested_shot_count"),
         shot_duration=req.shot_duration,
         video_style=req.video_style,
+        temperature=req.temperature,
         inject_characters=req.inject_characters,
         inject_materials=req.inject_materials,
         model=detail["script"].get("model") or "",
@@ -210,7 +214,15 @@ async def generate_video_prompt_stream(
         logged = False
 
         try:
-            yield f"data: {json.dumps({'model': target_model, 'prompt_preview': info['system_prompt']}, ensure_ascii=False)}\n\n"
+            meta_payload = {
+                "model": target_model,
+                "prompt_preview": info["system_prompt"],
+                "truncated": info["truncated"],
+                "content_length": info["content_length"],
+                "included_length": info["included_length"],
+                "max_content_chars": info["max_content_chars"],
+            }
+            yield f"data: {json.dumps(meta_payload, ensure_ascii=False)}\n\n"
 
             try:
                 response = await client.chat.completions.create(
@@ -250,9 +262,11 @@ async def generate_video_prompt_stream(
                 user_id=uid,
                 raw_markdown=full_text,
                 shots=shots,
-                shot_count=info["shot_count"],
+                shot_count=len(shots) or info["shot_count"],
+                requested_shot_count=info["shot_count"],
                 shot_duration=info["shot_duration"],
                 video_style=info["video_style"],
+                temperature=req.temperature,
                 inject_characters=req.inject_characters,
                 inject_materials=req.inject_materials,
                 model=target_model,

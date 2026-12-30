@@ -30,6 +30,18 @@ defineProps({
     type: String,
     default: ''
   },
+  truncated: {
+    type: Boolean,
+    default: false
+  },
+  contentLength: {
+    type: Number,
+    default: 0
+  },
+  includedLength: {
+    type: Number,
+    default: 10000
+  },
   charAnchors: {
     type: Array,
     default: () => []
@@ -42,17 +54,12 @@ defineProps({
 
 const emit = defineEmits(['update:visible', 'copy-prompt'])
 
-const ACCEPTANCE_LIST = [
-  { code: 'AC-01', text: '产品定位清晰：仅改写章节为纯文本分镜提示词，不生成视频/图片/音频。' },
-  { code: 'AC-02', text: '忠实原文防剧透：严禁注入 works.outline 与后续章节，不编造情节。' },
-  { code: 'AC-03', text: '外貌与场景一致锚：自动提取启用角色卡与场景素材，在各镜头逐字复用。' },
-  { code: 'AC-04', text: '一镜一块完整 9 字段：景别、时长、画面、运镜、正向、负向、锚点、旁白、音效。' },
-  { code: 'AC-05', text: '支持时长档位、镜头数（1~30）、单镜时长规格、视觉基调、锚点开关与模型切换。' },
-  { code: 'AC-06', text: '空章节拦截：chapters.content 为空时拒绝生成并引导前往创作工作台。' },
-  { code: 'AC-07', text: '单镜独立复制、单镜在线编辑落库、一键复制全部与导出 .md 文件。' },
-  { code: 'AC-08', text: '流式生成实时输出，支持中途停止，失败时明确报错且不伪造分镜结果。' },
-  { code: 'AC-09', text: '独立 video_prompt_scripts 表持久化，支持章节删除级联清理。' },
-  { code: 'AC-10', text: '全链路零金额约束，Token 与耗时三态埋点归因至运营监控中心。' }
+const GUIDE_LIST = [
+  { icon: '🎬', title: '纯文本分镜提示词', text: '专注把章节改写为可直接粘贴到可灵、即梦、Sora、Runway 的分镜提示词，不直接出视频或图片。' },
+  { icon: '🛡️', title: '忠实原文绝不剧透', text: '只读取当前章节正文与作品背景，严禁读取作品大纲与后续章节，不凭空编造剧情。' },
+  { icon: '👤', title: '角色与场景外观统一', text: '自动抽取本章出场角色卡与场景素材作为固定锚点，在每个镜头中逐字复用，防止人物画风跳变。' },
+  { icon: '🎞️', title: '连贯拆镜便于首尾帧衔接', text: '按时间顺序与景别递进拆镜，光线色调与动作方向前后连贯，支持单镜微调保存与独立复制。' },
+  { icon: '📦', title: '灵活导出与复用', text: '支持自定义 1~30 镜与单镜时长，既可逐镜复制粘贴，也可一键复制全部或导出为 Markdown 文档。' }
 ]
 </script>
 
@@ -66,7 +73,7 @@ const ACCEPTANCE_LIST = [
   >
     <template #header>
       <div class="vp-drawer-hd">
-        <div class="vp-drawer-title">📜 核心 System Prompt · 实时预览</div>
+        <div class="vp-drawer-title">📜 提示词与注入设定预览</div>
         <div class="vp-drawer-sub">
           <span v-if="chapterTitle">{{ chapterTitle }}</span>
           <el-tag size="small" type="info" effect="plain">{{ shotCount }} 镜</el-tag>
@@ -80,8 +87,12 @@ const ACCEPTANCE_LIST = [
       <!-- 1. 一致性锚注入概览 -->
       <section class="vp-sec">
         <div class="vp-sec-title">
-          <span>🔒 本次注入的一致性锚与隔离规则</span>
-          <el-tag size="small" type="warning" effect="plain">已隔离 works.outline</el-tag>
+          <span>🔒 本次注入的一致性锚与防剧透隔离</span>
+          <el-tag size="small" type="warning" effect="plain">已隔离作品大纲与后文</el-tag>
+        </div>
+
+        <div v-if="truncated" class="vp-trunc-tip">
+          ✂️ 本章正文共 {{ contentLength.toLocaleString() }} 字，当前已截取前 {{ includedLength.toLocaleString() }} 字送入模型。
         </div>
 
         <div class="vp-anchor-box">
@@ -107,10 +118,10 @@ const ACCEPTANCE_LIST = [
         </div>
       </section>
 
-      <!-- 2. System Prompt 全文 -->
+      <!-- 2. 实际发送给 AI 的完整指令 -->
       <section class="vp-sec">
         <div class="vp-sec-title">
-          <span>🧠 实际送入模型的 System Prompt（§7.2）</span>
+          <span>🧠 实际送入 AI 的完整分镜指令</span>
           <el-button
             size="small"
             type="primary"
@@ -118,22 +129,25 @@ const ACCEPTANCE_LIST = [
             :disabled="!systemPrompt"
             @click="emit('copy-prompt', systemPrompt)"
           >
-            📋 复制提示词
+            📋 复制指令
           </el-button>
         </div>
-        <div v-if="loading" class="vp-loading">正在根据当前参数实时组装提示词…</div>
+        <div v-if="loading" class="vp-loading">正在根据当前参数实时组装指令…</div>
         <pre v-else class="vp-prompt-pre">{{ systemPrompt || '请先在左侧选择一个章节' }}</pre>
       </section>
 
-      <!-- 3. 验收标准清单 -->
+      <!-- 3. 功能说明与防崩坏保障 -->
       <section class="vp-sec">
         <div class="vp-sec-title">
-          <span>✅ 第 1 期验收清单（AC-01 ~ AC-10）</span>
+          <span>💡 使用说明与生成保障</span>
         </div>
         <ul class="vp-ac-list">
-          <li v-for="item in ACCEPTANCE_LIST" :key="item.code">
-            <span class="ac-code">{{ item.code }}</span>
-            <span>{{ item.text }}</span>
+          <li v-for="item in GUIDE_LIST" :key="item.title">
+            <span class="guide-ic">{{ item.icon }}</span>
+            <div class="guide-body">
+              <b>{{ item.title }}</b>
+              <p>{{ item.text }}</p>
+            </div>
           </li>
         </ul>
       </section>
@@ -261,16 +275,38 @@ const ACCEPTANCE_LIST = [
   padding: 7px 10px;
 }
 
-.ac-code {
-  font-family: "Fira Code", Consolas, monospace;
-  font-size: 10.5px;
-  font-weight: 700;
-  color: #4ade80;
-  background: rgba(16, 185, 129, 0.14);
-  border: 1px solid rgba(16, 185, 129, 0.3);
-  border-radius: 5px;
-  padding: 1px 6px;
+.vp-trunc-tip {
+  font-size: 11.5px;
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  border-radius: 8px;
+  padding: 7px 10px;
+  margin-bottom: 8px;
+}
+
+.guide-ic {
+  font-size: 14px;
   flex: none;
+  margin-top: 1px;
+}
+
+.guide-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.guide-body b {
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.guide-body p {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.55;
 }
 </style>
 

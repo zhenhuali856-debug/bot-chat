@@ -31,6 +31,7 @@ const detailLoading = ref(false)
 const shotCount = ref(15)
 const shotDuration = ref('5~8 秒')
 const videoStyle = ref('写实电影感')
+const temperature = ref(0.6)
 const injectCharacters = ref(true)
 const injectMaterials = ref(true)
 const models = ref([])
@@ -59,6 +60,9 @@ const currentChapterTitle = computed(() => chapterDetail.value?.chapter?.title |
 const currentWordCount = computed(() => chapterDetail.value?.chapter?.word_count || 0)
 const hasChapterContent = computed(() => Boolean(chapterDetail.value?.chapter?.has_content))
 const currentExcerpt = computed(() => chapterDetail.value?.chapter?.excerpt || '')
+const isTruncated = computed(() => Boolean(chapterDetail.value?.chapter?.truncated))
+const contentLength = computed(() => Number(chapterDetail.value?.chapter?.content_length || 0))
+const includedLength = computed(() => Number(chapterDetail.value?.chapter?.included_length || 10000))
 
 const loadModels = async () => {
   try {
@@ -113,9 +117,10 @@ const selectChapter = async (chapterId) => {
   try {
     const detail = await getVideoChapterDetail(chapterId)
     chapterDetail.value = detail
-    shotCount.value = detail.params?.shot_count || 15
+    shotCount.value = detail.params?.requested_shot_count || detail.params?.shot_count || 15
     shotDuration.value = detail.params?.shot_duration || '5~8 秒'
     videoStyle.value = detail.params?.video_style || '写实电影感'
+    temperature.value = detail.params?.temperature ?? 0.6
     injectCharacters.value = detail.params?.inject_characters ?? true
     injectMaterials.value = detail.params?.inject_materials ?? true
     shots.value = detail.script?.shots || []
@@ -174,6 +179,7 @@ const handleGenerate = async () => {
         shot_count: shotCount.value,
         shot_duration: shotDuration.value,
         video_style: videoStyle.value,
+        temperature: temperature.value,
         inject_characters: injectCharacters.value,
         inject_materials: injectMaterials.value,
         model: selectedModel.value || undefined
@@ -218,6 +224,11 @@ const handleGenerate = async () => {
 
         if (evt.model) actualUsedModel.value = evt.model
         if (evt.prompt_preview) promptPreviewText.value = evt.prompt_preview
+        if (typeof evt.truncated === 'boolean' && chapterDetail.value?.chapter) {
+          chapterDetail.value.chapter.truncated = evt.truncated
+          chapterDetail.value.chapter.content_length = evt.content_length || 0
+          chapterDetail.value.chapter.included_length = evt.included_length || 10000
+        }
         if (evt.content) streamRawText.value += evt.content
         if (evt.error) throw new Error(evt.error)
         if (evt.done && evt.script) {
@@ -253,8 +264,10 @@ const handleSaveShotEdit = async (updatedShot) => {
     const nextShots = shots.value.map((s) => (s.n === updatedShot.n ? updatedShot : s))
     const res = await saveVideoShots(activeChapterId.value, {
       shots: nextShots,
+      requested_shot_count: shotCount.value,
       shot_duration: shotDuration.value,
       video_style: videoStyle.value,
+      temperature: temperature.value,
       inject_characters: injectCharacters.value,
       inject_materials: injectMaterials.value
     })
@@ -312,10 +325,10 @@ onActivated(() => {
         <span class="sp-sb-desc">章节正文 → 结构化纯文本分镜提示词（直接喂给可灵 / 即梦 / Sora / Runway）</span>
       </div>
       <div class="sp-sb-badges">
-        <span class="sp-pill">P-1 纯文本提示词</span>
-        <span class="sp-pill">P-2 忠实原文不剧透</span>
-        <span class="sp-pill">P-3 角色/场景一致锚</span>
-        <span class="sp-pill">P-4 一镜一块可复制</span>
+        <span class="sp-pill">纯文本分镜</span>
+        <span class="sp-pill">忠实原文不剧透</span>
+        <span class="sp-pill">角色/场景一致锚</span>
+        <span class="sp-pill">单镜独立复制</span>
       </div>
     </div>
 
@@ -334,6 +347,7 @@ onActivated(() => {
           v-model:shot-count="shotCount"
           v-model:shot-duration="shotDuration"
           v-model:video-style="videoStyle"
+          v-model:temperature="temperature"
           v-model:inject-characters="injectCharacters"
           v-model:inject-materials="injectMaterials"
           v-model:selected-model="selectedModel"
@@ -354,6 +368,9 @@ onActivated(() => {
           :detail-loading="detailLoading"
           :has-chapter-content="hasChapterContent"
           :chapter-excerpt="currentExcerpt"
+          :truncated="isTruncated"
+          :content-length="contentLength"
+          :included-length="includedLength"
           :generating="generating"
           :stream-raw-text="streamRawText"
           :error-msg="errorMsg"
@@ -384,10 +401,13 @@ onActivated(() => {
       :shot-count="shotCount"
       :shot-duration="shotDuration"
       :video-style="videoStyle"
+      :truncated="isTruncated"
+      :content-length="contentLength"
+      :included-length="includedLength"
       :system-prompt="promptPreviewText"
       :char-anchors="promptCharAnchors"
       :mat-anchors="promptMatAnchors"
-      @copy-prompt="(txt) => copyText(txt, '已复制完整 System Prompt')"
+      @copy-prompt="(txt) => copyText(txt, '已复制完整分镜指令')"
     />
   </div>
 </template>

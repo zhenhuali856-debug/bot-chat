@@ -389,24 +389,26 @@ def init_database(db_path: str = DB_PATH):
                 "CREATE INDEX IF NOT EXISTS idx_role_chat_msgs_session ON role_chat_messages(session_id, created_at)"
             )
 
-            # 短视频提示词平台·第1期：章节分镜提示词持久化表（与创作态/角色态隔离）
+            # 短视频提示词平台·第1期/第2期：章节分镜提示词持久化表（与创作态/角色态隔离）
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS video_prompt_scripts (
-                    id                TEXT PRIMARY KEY,
-                    user_id           TEXT,
-                    work_id           TEXT NOT NULL,
-                    chapter_id        TEXT NOT NULL,
-                    shot_count        INTEGER NOT NULL DEFAULT 15,
-                    shot_duration     TEXT NOT NULL DEFAULT '5~8 秒',
-                    video_style       TEXT NOT NULL DEFAULT '写实电影感',
-                    inject_characters INTEGER NOT NULL DEFAULT 1,
-                    inject_materials  INTEGER NOT NULL DEFAULT 1,
-                    raw_markdown      TEXT NOT NULL DEFAULT '',
-                    shots_json        TEXT NOT NULL DEFAULT '[]',
-                    model             TEXT DEFAULT '',
-                    created_at        REAL NOT NULL,
-                    updated_at        REAL NOT NULL
+                    id                   TEXT PRIMARY KEY,
+                    user_id              TEXT,
+                    work_id              TEXT NOT NULL,
+                    chapter_id           TEXT NOT NULL,
+                    shot_count           INTEGER NOT NULL DEFAULT 15,
+                    requested_shot_count INTEGER NOT NULL DEFAULT 15,
+                    shot_duration        TEXT NOT NULL DEFAULT '5~8 秒',
+                    video_style          TEXT NOT NULL DEFAULT '写实电影感',
+                    temperature          REAL NOT NULL DEFAULT 0.6,
+                    inject_characters    INTEGER NOT NULL DEFAULT 1,
+                    inject_materials     INTEGER NOT NULL DEFAULT 1,
+                    raw_markdown         TEXT NOT NULL DEFAULT '',
+                    shots_json           TEXT NOT NULL DEFAULT '[]',
+                    model                TEXT DEFAULT '',
+                    created_at           REAL NOT NULL,
+                    updated_at           REAL NOT NULL
                 )
                 """
             )
@@ -415,6 +417,17 @@ def init_database(db_path: str = DB_PATH):
             if "shot_duration" not in vp_cols:
                 cursor.execute(
                     "ALTER TABLE video_prompt_scripts ADD COLUMN shot_duration TEXT NOT NULL DEFAULT '5~8 秒'"
+                )
+            if "requested_shot_count" not in vp_cols:
+                cursor.execute(
+                    "ALTER TABLE video_prompt_scripts ADD COLUMN requested_shot_count INTEGER NOT NULL DEFAULT 15"
+                )
+                cursor.execute(
+                    "UPDATE video_prompt_scripts SET requested_shot_count = shot_count WHERE shot_count > 0"
+                )
+            if "temperature" not in vp_cols:
+                cursor.execute(
+                    "ALTER TABLE video_prompt_scripts ADD COLUMN temperature REAL NOT NULL DEFAULT 0.6"
                 )
             cursor.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_video_scripts_user_chap ON video_prompt_scripts(user_id, chapter_id)"

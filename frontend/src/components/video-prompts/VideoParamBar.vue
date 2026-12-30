@@ -36,6 +36,10 @@ defineProps({
     type: String,
     default: '写实电影感'
   },
+  temperature: {
+    type: Number,
+    default: 0.6
+  },
   injectCharacters: {
     type: Boolean,
     default: true
@@ -66,6 +70,7 @@ const emit = defineEmits([
   'update:shotCount',
   'update:shotDuration',
   'update:videoStyle',
+  'update:temperature',
   'update:injectCharacters',
   'update:injectMaterials',
   'update:selectedModel',
@@ -73,6 +78,12 @@ const emit = defineEmits([
   'stop',
   'open-prompt'
 ])
+
+const TEMPERATURE_OPTIONS = [
+  { label: '严谨忠实 (0.3)', value: 0.3 },
+  { label: '均衡推荐 (0.6)', value: 0.6 },
+  { label: '画面丰富 (0.85)', value: 0.85 }
+]
 
 const DURATION_PRESETS = [
   { label: '高光预告 (~30秒)', shots: 6, duration: '4~6 秒' },
@@ -234,6 +245,24 @@ const STYLE_OPTIONS = [
           @update:model-value="emit('update:videoStyle', $event)"
         >
           <el-option v-for="s in STYLE_OPTIONS" :key="s" :label="s" :value="s" />
+        </el-select>
+      </div>
+
+      <div class="sp-ctrl">
+        <span>画面创意度</span>
+        <el-select
+          :model-value="temperature"
+          size="small"
+          style="width: 136px"
+          :disabled="generating"
+          @update:model-value="emit('update:temperature', Number($event))"
+        >
+          <el-option
+            v-for="opt in TEMPERATURE_OPTIONS"
+            :key="opt.value"
+            :label="opt.label"
+            :value="opt.value"
+          />
         </el-select>
       </div>
 

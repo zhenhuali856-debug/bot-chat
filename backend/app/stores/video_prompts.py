@@ -149,9 +149,14 @@ class VideoPromptsStore(BaseStore):
         chapter = bundle["chapter"]
         script = bundle["script"]
 
-        shot_count = int(script["shot_count"]) if script else 15
+        requested_shot_count = (
+            int(script.get("requested_shot_count") or script.get("shot_count") or 15)
+            if script
+            else 15
+        )
         shot_duration = (script.get("shot_duration") if script else None) or "5~8 秒"
         video_style = script["video_style"] if script else "写实电影感"
+        temperature = float(script.get("temperature")) if (script and script.get("temperature") is not None) else 0.6
         inject_chars = bool(script["inject_characters"]) if script else True
         inject_mats = bool(script["inject_materials"]) if script else True
 
@@ -160,7 +165,7 @@ class VideoPromptsStore(BaseStore):
             chapter=chapter,
             characters=bundle["characters"],
             materials=bundle["materials"],
-            shot_count=shot_count,
+            shot_count=requested_shot_count,
             shot_duration=shot_duration,
             video_style=video_style,
             inject_characters=inject_chars,
@@ -189,17 +194,25 @@ class VideoPromptsStore(BaseStore):
                 "word_count": int(chapter.get("word_count") or 0),
                 "has_content": bool(content_text),
                 "excerpt": content_text[:240],
+                "truncated": prompt_info["truncated"],
+                "content_length": prompt_info["content_length"],
+                "included_length": prompt_info["included_length"],
+                "max_content_chars": prompt_info["max_content_chars"],
             },
             "params": {
-                "shot_count": shot_count,
+                "shot_count": requested_shot_count,
+                "requested_shot_count": requested_shot_count,
                 "shot_duration": shot_duration,
                 "video_style": video_style,
+                "temperature": temperature,
                 "inject_characters": inject_chars,
                 "inject_materials": inject_mats,
             },
             "script": {
                 "has_script": bool(script and (shots or raw_md)),
                 "shots": shots,
+                "actual_shot_count": len(shots),
+                "requested_shot_count": requested_shot_count,
                 "raw_markdown": raw_md,
                 "model": model_used,
                 "updated_at": updated_at,
@@ -250,16 +263,21 @@ class VideoPromptsStore(BaseStore):
         raw_markdown: str,
         shots: Optional[List[Dict[str, Any]]] = None,
         shot_count: int = 15,
+        requested_shot_count: Optional[int] = None,
         shot_duration: str = "5~8 秒",
         video_style: str = "写实电影感",
+        temperature: float = 0.6,
         inject_characters: bool = True,
         inject_materials: bool = True,
         model: str = "",
     ) -> Dict[str, Any]:
-        """保存或更新某章的分镜提示词脚本（支持生成落库与前端逐镜编辑保存）"""
+        """保存或更新某章的分镜提示词脚本（区分用户设定目标镜头数与实际生成镜头数，G-05）"""
         uid = self._resolve_user_id(user_id)
         final_shots = shots if shots is not None else parse_shots_from_markdown(raw_markdown)
         final_md = raw_markdown.strip() if raw_markdown else shots_to_markdown(final_shots)
+        actual_count = len(final_shots) or int(shot_count or 15)
+        req_count = max(1, min(30, int(requested_shot_count or shot_count or actual_count)))
+        clean_temp = max(0.0, min(1.5, float(temperature if temperature is not None else 0.6)))
         now = time.time()
 
         with self._get_connection() as conn:
@@ -274,15 +292,18 @@ class VideoPromptsStore(BaseStore):
                 cursor.execute(
                     """
                     UPDATE video_prompt_scripts
-                    SET shot_count = ?, shot_duration = ?, video_style = ?, inject_characters = ?,
+                    SET shot_count = ?, requested_shot_count = ?, shot_duration = ?,
+                        video_style = ?, temperature = ?, inject_characters = ?,
                         inject_materials = ?, raw_markdown = ?, shots_json = ?,
                         model = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
-                        len(final_shots) or shot_count,
+                        actual_count,
+                        req_count,
                         shot_duration or "5~8 秒",
                         video_style,
+                        clean_temp,
                         1 if inject_characters else 0,
                         1 if inject_materials else 0,
                         final_md,
@@ -297,20 +318,22 @@ class VideoPromptsStore(BaseStore):
                 cursor.execute(
                     """
                     INSERT INTO video_prompt_scripts (
-                        id, user_id, work_id, chapter_id, shot_count, shot_duration, video_style,
-                        inject_characters, inject_materials, raw_markdown, shots_json,
-                        model, created_at, updated_at
+                        id, user_id, work_id, chapter_id, shot_count, requested_shot_count,
+                        shot_duration, video_style, temperature, inject_characters,
+                        inject_materials, raw_markdown, shots_json, model, created_at, updated_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         script_id,
                         uid,
                         work_id,
                         chapter_id,
-                        len(final_shots) or shot_count,
+                        actual_count,
+                        req_count,
                         shot_duration or "5~8 秒",
                         video_style,
+                        clean_temp,
                         1 if inject_characters else 0,
                         1 if inject_materials else 0,
                         final_md,
@@ -326,6 +349,9 @@ class VideoPromptsStore(BaseStore):
             "id": script_id,
             "has_script": True,
             "shots": final_shots,
+            "actual_shot_count": len(final_shots),
+            "requested_shot_count": req_count,
+            "temperature": clean_temp,
             "raw_markdown": final_md,
             "model": model or "",
             "updated_at": now,

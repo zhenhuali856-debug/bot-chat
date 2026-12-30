@@ -8,6 +8,9 @@ const props = defineProps({
   detailLoading: { type: Boolean, default: false },
   hasChapterContent: { type: Boolean, default: false },
   chapterExcerpt: { type: String, default: '' },
+  truncated: { type: Boolean, default: false },
+  contentLength: { type: Number, default: 0 },
+  includedLength: { type: Number, default: 10000 },
   generating: { type: Boolean, default: false },
   streamRawText: { type: String, default: '' },
   errorMsg: { type: String, default: '' },
@@ -94,8 +97,18 @@ const totalDurationText = computed(() => {
     <div v-else-if="!hasChapterContent" class="sp-empty warn">
       <div class="sp-empty-ic">📝</div>
       <h3>本章正文为空，无法拆分分镜</h3>
-      <p>遵循 §7.5 忠实原文原则：请先在「创作工作台」写完本章正文，系统绝不凭空编造剧情或镜头。</p>
+      <p>为保证忠实原文、绝不凭空编造剧情，请先在「创作工作台」写完本章正文，再回来生成分镜提示词。</p>
       <el-button type="primary" size="small" @click="emit('go-workspace')">前往创作工作台写本章</el-button>
+    </div>
+
+    <!-- 超长章节截断提醒（G-02：透明告知，不静默截断） -->
+    <div v-if="truncated && hasChapterContent" class="sp-alert-box warn">
+      <div class="sp-alert-main">
+        <b>✂️ 超长章节提醒（已截取前 {{ includedLength.toLocaleString() }} 字）</b>
+        <p>
+          本章正文共 {{ contentLength.toLocaleString() }} 字，超出单次处理的 {{ includedLength.toLocaleString() }} 字上限，后半段未参与本次拆镜；如需覆盖全章，建议拆分为两章后分别生成。
+        </p>
+      </div>
     </div>
 
     <!-- 状态 2：流式生成中 -->
@@ -131,7 +144,9 @@ const totalDurationText = computed(() => {
     <template v-if="!generating && hasChapterContent && (shots.length > 0 || rawMarkdown)">
       <div class="sp-res-bar">
         <div class="sp-res-left">
-          <span class="sp-res-cnt">共 {{ shots.length }} 镜</span>
+          <span class="sp-res-cnt">
+            共 {{ shots.length }} 镜<small v-if="shots.length > 0 && shots.length !== shotCount" class="sp-res-target">（设定 {{ shotCount }} 镜）</small>
+          </span>
           <el-tag v-if="totalDurationText" size="small" type="success" effect="plain">
             ⏱ 预计总时长 {{ totalDurationText }}
           </el-tag>
@@ -192,7 +207,7 @@ const totalDurationText = computed(() => {
       </div>
       <div class="sp-ready-ops">
         <el-button type="primary" @click="emit('generate')">✨ 立即生成分镜提示词</el-button>
-        <el-button plain @click="emit('open-prompt')">📜 先预览 System Prompt</el-button>
+        <el-button plain @click="emit('open-prompt')">📜 先预览分镜指令</el-button>
       </div>
     </div>
   </div>
@@ -374,6 +389,13 @@ const totalDurationText = computed(() => {
 .sp-res-cnt {
   font-weight: 700;
   color: #4ade80;
+}
+
+.sp-res-target {
+  font-weight: 400;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-left: 4px;
 }
 
 .sp-res-meta {

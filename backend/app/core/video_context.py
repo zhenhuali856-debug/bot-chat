@@ -10,6 +10,9 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 from app.config import GENRE_TEMPLATES
 
+# 单次送入模型的章节正文最大字符数（超过时截断并在接口返回 truncated=True 提示用户，G-02）
+MAX_CHAPTER_CHARS = 10000
+
 
 def build_character_anchor_text(
     characters: List[Dict[str, Any]],
@@ -119,6 +122,11 @@ def build_video_system_prompt(
     clean_duration = (shot_duration or "").strip() or "5~8 秒"
     clean_style = (video_style or "").strip() or "写实电影感"
 
+    content_length = len(chapter_content)
+    truncated = content_length > MAX_CHAPTER_CHARS
+    included_content = chapter_content[:MAX_CHAPTER_CHARS]
+    included_length = len(included_content)
+
     style_hint = ""
     if work_genre and work_genre in GENRE_TEMPLATES:
         style_hint = (GENRE_TEMPLATES[work_genre].get("prompt_hint") or "").strip()
@@ -138,7 +146,7 @@ def build_video_system_prompt(
     input_lines.extend(
         [
             f"- 章节名：{chapter_title}",
-            f"- 本章正文：\n{chapter_content[:10000]}",
+            f"- 本章正文：\n{included_content}",
             f"- 人物设定：\n{char_text}",
             f"- 场景与道具素材：\n{mat_text}",
         ]
@@ -197,6 +205,10 @@ def build_video_system_prompt(
         "shot_count": clean_shots,
         "shot_duration": clean_duration,
         "video_style": clean_style,
+        "truncated": truncated,
+        "content_length": content_length,
+        "included_length": included_length,
+        "max_content_chars": MAX_CHAPTER_CHARS,
     }
 
 

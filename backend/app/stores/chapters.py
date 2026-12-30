@@ -215,23 +215,33 @@ class ChaptersStore(BaseStore):
     def delete_chapter(
         self, chapter_id: str, user_id: Optional[str] = None
     ) -> bool:
-        """删除指定作品正文章节及其历史版本快照"""
+        """删除指定作品正文章节及其历史版本快照（带 user_id 双保险级联清理短视频脚本，G-03）"""
         with self._get_connection() as conn:
             cursor = conn.cursor()
             if user_id:
                 row = cursor.execute(
-                    "SELECT id FROM chapters WHERE id = ? AND user_id = ?",
+                    "SELECT id, user_id FROM chapters WHERE id = ? AND user_id = ?",
                     (chapter_id, user_id),
                 ).fetchone()
-                if not row:
-                    return False
+            else:
+                row = cursor.execute(
+                    "SELECT id, user_id FROM chapters WHERE id = ?",
+                    (chapter_id,),
+                ).fetchone()
+            if not row:
+                return False
+            owner_uid = row["user_id"] or self._resolve_user_id(user_id)
             cursor.execute(
                 "DELETE FROM chapter_versions WHERE chapter_id = ?", (chapter_id,)
             )
             cursor.execute(
-                "DELETE FROM video_prompt_scripts WHERE chapter_id = ?", (chapter_id,)
+                "DELETE FROM video_prompt_scripts WHERE chapter_id = ? AND user_id = ?",
+                (chapter_id, owner_uid),
             )
-            cursor.execute("DELETE FROM chapters WHERE id = ?", (chapter_id,))
+            cursor.execute(
+                "DELETE FROM chapters WHERE id = ? AND user_id = ?",
+                (chapter_id, owner_uid),
+            )
             deleted = cursor.rowcount > 0
             conn.commit()
             return deleted

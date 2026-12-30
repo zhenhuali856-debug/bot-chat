@@ -63,7 +63,7 @@ const totalChapters = computed(() =>
     </div>
 
     <div class="sp-tree-sub">
-      复用创作台作品与章节数据（只读选择）；正文为空则拒绝生成（§7.5）。
+      同步自创作工作台的作品与章节（只读）；空章节无法生成分镜。
     </div>
 
     <el-input
@@ -120,7 +120,7 @@ const totalChapters = computed(() =>
     </div>
 
     <div class="sp-note">
-      <b>数据来源</b>：<code>works.title/genre/summary</code>、<code>chapters.content</code>、<code>characters.*</code>、<code>materials.*</code>。明确<b>不注入</b> <code>works.outline</code>（防剧透后续剧情）。
+      <b>防剧透说明</b>：仅结合本章正文、作品背景、已启用角色卡与场景素材拆镜，<b>绝不读取</b>作品大纲与后续章节，防止提前剧透。
     </div>
   </aside>
 </template>

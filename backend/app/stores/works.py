@@ -47,15 +47,25 @@ class WorksStore(BaseStore):
             updated_at=now,
         )
 
-    def list_works(self, user_id: Optional[str] = None) -> List[Dict[str, Any]]:
-        """获取作品列表 (按更新时间倒序，支持 user_id 隔离)"""
-        where_clause = "WHERE w.user_id = ?" if user_id else ""
-        params = (user_id,) if user_id else ()
+    def list_works(
+        self, user_id: Optional[str] = None, include_video_import: bool = False
+    ) -> List[Dict[str, Any]]:
+        """获取作品列表 (按更新时间倒序，默认过滤短视频导入文章以免污染创作台 FR-09)"""
+        clauses = []
+        params: List[Any] = []
+        if user_id:
+            clauses.append("w.user_id = ?")
+            params.append(user_id)
+        if not include_video_import:
+            clauses.append("COALESCE(w.source, 'workspace') != 'video_import'")
+        where_clause = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
                 f"""
-                SELECT w.id, w.title, w.genre, w.summary, w.outline, w.target_words, w.status, w.created_at, w.updated_at,
+                SELECT w.id, w.title, w.genre, w.summary, w.outline, w.target_words,
+                       w.status, COALESCE(w.source, 'workspace') AS source,
+                       w.created_at, w.updated_at,
                        COUNT(s.id) as session_count
                 FROM works w
                 LEFT JOIN sessions s ON w.id = s.work_id
@@ -63,7 +73,7 @@ class WorksStore(BaseStore):
                 GROUP BY w.id
                 ORDER BY w.updated_at DESC
                 """,
-                params,
+                tuple(params),
             )
             rows = cursor.fetchall()
             return [
@@ -75,6 +85,7 @@ class WorksStore(BaseStore):
                     "outline": row["outline"],
                     "target_words": row["target_words"],
                     "status": row["status"],
+                    "source": row["source"] or "workspace",
                     "created_at": row["created_at"],
                     "updated_at": row["updated_at"],
                     "session_count": row["session_count"],
@@ -91,7 +102,8 @@ class WorksStore(BaseStore):
             if user_id:
                 cursor.execute(
                     """
-                    SELECT id, title, genre, summary, outline, target_words, status, created_at, updated_at
+                    SELECT id, title, genre, summary, outline, target_words, status,
+                           COALESCE(source, 'workspace') AS source, created_at, updated_at
                     FROM works WHERE id = ? AND user_id = ?
                     """,
                     (work_id, user_id),
@@ -99,7 +111,8 @@ class WorksStore(BaseStore):
             else:
                 cursor.execute(
                     """
-                    SELECT id, title, genre, summary, outline, target_words, status, created_at, updated_at
+                    SELECT id, title, genre, summary, outline, target_words, status,
+                           COALESCE(source, 'workspace') AS source, created_at, updated_at
                     FROM works WHERE id = ?
                     """,
                     (work_id,),
@@ -175,6 +188,10 @@ class WorksStore(BaseStore):
             )
             cursor.execute(
                 "DELETE FROM chapter_versions WHERE chapter_id IN (SELECT id FROM chapters WHERE work_id = ?)",
+                (work_id,),
+            )
+            cursor.execute(
+                "DELETE FROM video_prompt_scripts WHERE work_id = ?",
                 (work_id,),
             )
             cursor.execute("DELETE FROM chapters WHERE work_id = ?", (work_id,))

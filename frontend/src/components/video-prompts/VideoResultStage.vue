@@ -7,6 +7,8 @@ const props = defineProps({
   activeChapterId: { type: String, default: '' },
   detailLoading: { type: Boolean, default: false },
   hasChapterContent: { type: Boolean, default: false },
+  isImportedWork: { type: Boolean, default: false },
+  isSynced: { type: Boolean, default: false },
   chapterExcerpt: { type: String, default: '' },
   truncated: { type: Boolean, default: false },
   contentLength: { type: Number, default: 0 },
@@ -28,11 +30,14 @@ const props = defineProps({
 const emit = defineEmits([
   'generate',
   'go-workspace',
+  'edit-source',
   'open-prompt',
   'copy-shot',
   'copy-all',
   'export-md',
-  'save-edit'
+  'save-edit',
+  'delete-script',
+  'sync-chapter'
 ])
 
 const showRawMode = ref(false)
@@ -97,8 +102,15 @@ const totalDurationText = computed(() => {
     <div v-else-if="!hasChapterContent" class="sp-empty warn">
       <div class="sp-empty-ic">📝</div>
       <h3>本章正文为空，无法拆分分镜</h3>
-      <p>为保证忠实原文、绝不凭空编造剧情，请先在「创作工作台」写完本章正文，再回来生成分镜提示词。</p>
-      <el-button type="primary" size="small" @click="emit('go-workspace')">前往创作工作台写本章</el-button>
+      <p>为保证忠实原文、绝不凭空编造剧情，请先补充本章正文后再来生成分镜提示词。</p>
+      <div class="sp-empty-ops">
+        <el-button v-if="isImportedWork" type="primary" size="small" @click="emit('edit-source')">
+          ✎ 立即补写本章正文
+        </el-button>
+        <el-button v-else type="primary" size="small" @click="emit('go-workspace')">
+          前往创作工作台写本章
+        </el-button>
+      </div>
     </div>
 
     <!-- 超长章节截断提醒（G-02：透明告知，不静默截断） -->
@@ -150,17 +162,28 @@ const totalDurationText = computed(() => {
           <el-tag v-if="totalDurationText" size="small" type="success" effect="plain">
             ⏱ 预计总时长 {{ totalDurationText }}
           </el-tag>
+          <el-tag v-if="isSynced" size="small" type="success" effect="plain">
+            ✔ 已同步到本地
+          </el-tag>
           <span v-if="actualUsedModel" class="sp-res-meta">模型：{{ actualUsedModel }}</span>
-          <span class="sp-res-meta">
-            锚点：角色 {{ charAnchorCount }} · 素材 {{ matAnchorCount }}
-          </span>
         </div>
         <div class="sp-res-right">
+          <button
+            v-if="!isSynced"
+            type="button"
+            class="sp-mini-btn sync"
+            @click="emit('sync-chapter')"
+          >
+            🔄 同步到本地
+          </button>
           <button v-if="shots.length > 0" type="button" class="sp-mini-btn" @click="toggleAllCards">
             {{ forceExpandAll ? '折叠全部' : '展开全部' }}
           </button>
           <button type="button" class="sp-mini-btn" @click="showRawMode = !showRawMode">
             {{ showRawMode ? '卡片视图' : '原始 Markdown' }}
+          </button>
+          <button type="button" class="sp-mini-btn danger" @click="emit('delete-script')">
+            🗑 删除分镜
           </button>
         </div>
       </div>
@@ -421,6 +444,16 @@ const totalDurationText = computed(() => {
 .sp-mini-btn:hover {
   color: var(--text-primary);
   border-color: rgba(139, 92, 246, 0.45);
+}
+
+.sp-mini-btn.sync {
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.sp-mini-btn.danger:hover {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.45);
 }
 
 .sp-actions {

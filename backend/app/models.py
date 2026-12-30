@@ -251,6 +251,7 @@ class SyncSettingsRequest(BaseModel):
 
 class SyncRunRequest(BaseModel):
     work_id: Optional[str] = None
+    scope: Optional[str] = None  # None/'workspace' | 'video' | 'all'
 
 
 class ChatRequest(BaseModel):

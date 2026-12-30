@@ -3,15 +3,19 @@ import { computed, onActivated, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   checkHealth,
-  generateVideoPromptStream,
   getModels,
   getVideoChapterDetail,
   getVideoWorkTree,
   previewVideoPrompt,
   saveVideoShots
 } from '../../api'
+import { useVideoStream } from '../../composables/useVideoStream'
+import { useVideoSyncActions } from '../../composables/useVideoSyncActions'
 import { ElMessage } from '../../plugins/element'
+import LocalSyncModal from '../../components/modals/LocalSyncModal.vue'
 import VideoChapterTree from '../../components/video-prompts/VideoChapterTree.vue'
+import VideoEditSourceDialog from '../../components/video-prompts/VideoEditSourceDialog.vue'
+import VideoImportDialog from '../../components/video-prompts/VideoImportDialog.vue'
 import VideoParamBar from '../../components/video-prompts/VideoParamBar.vue'
 import VideoPromptDrawer from '../../components/video-prompts/VideoPromptDrawer.vue'
 import VideoResultStage from '../../components/video-prompts/VideoResultStage.vue'
@@ -19,13 +23,31 @@ import VideoResultStage from '../../components/video-prompts/VideoResultStage.vu
 defineOptions({ name: 'VideoPromptView' })
 
 const router = useRouter()
+const {
+  generating,
+  streamRawText,
+  errorMsg,
+  aborted,
+  stopGenerate,
+  resetStreamState,
+  runStreamGenerate,
+  copyText,
+  exportMarkdownFile
+} = useVideoStream()
 
-// 左侧树与当前选中章节
+// 双分组树与当前选中章节
 const works = ref([])
 const treeLoading = ref(false)
 const activeChapterId = ref('')
 const chapterDetail = ref(null)
 const detailLoading = ref(false)
+
+// 弹窗状态
+const syncModalVisible = ref(false)
+const importDialogVisible = ref(false)
+const importPresetWork = ref(null)
+const editSourceVisible = ref(false)
+const editSourceChapterId = ref('')
 
 // 生成参数（默认 15 镜 × 5~8 秒 ≈ 1 分 30 秒完整短视频）
 const shotCount = ref(15)
@@ -38,17 +60,11 @@ const models = ref([])
 const selectedModel = ref('')
 const actualUsedModel = ref('')
 
-// 结果与流式状态
+// 分镜结果与提示词抽屉
 const shots = ref([])
 const rawMarkdown = ref('')
-const generating = ref(false)
-const streamRawText = ref('')
-const errorMsg = ref('')
-const aborted = ref(false)
+const isSynced = ref(false)
 const savingEdit = ref(false)
-let abortController = null
-
-// System Prompt 预览抽屉
 const promptDrawerVisible = ref(false)
 const promptPreviewLoading = ref(false)
 const promptPreviewText = ref('')
@@ -56,6 +72,7 @@ const promptCharAnchors = ref([])
 const promptMatAnchors = ref([])
 
 const currentWorkTitle = computed(() => chapterDetail.value?.work?.title || '')
+const isImportedWork = computed(() => chapterDetail.value?.work?.source === 'video_import')
 const currentChapterTitle = computed(() => chapterDetail.value?.chapter?.title || '')
 const currentWordCount = computed(() => chapterDetail.value?.chapter?.word_count || 0)
 const hasChapterContent = computed(() => Boolean(chapterDetail.value?.chapter?.has_content))
@@ -110,9 +127,7 @@ const selectChapter = async (chapterId) => {
   if (generating.value) stopGenerate()
   activeChapterId.value = chapterId
   detailLoading.value = true
-  errorMsg.value = ''
-  aborted.value = false
-  streamRawText.value = ''
+  resetStreamState()
 
   try {
     const detail = await getVideoChapterDetail(chapterId)
@@ -125,6 +140,7 @@ const selectChapter = async (chapterId) => {
     injectMaterials.value = detail.params?.inject_materials ?? true
     shots.value = detail.script?.shots || []
     rawMarkdown.value = detail.script?.raw_markdown || ''
+    isSynced.value = Boolean(detail.script?.is_synced)
     actualUsedModel.value = detail.script?.model || ''
     promptPreviewText.value = detail.prompt_preview || ''
     promptCharAnchors.value = detail.char_anchors || []
@@ -135,6 +151,26 @@ const selectChapter = async (chapterId) => {
     detailLoading.value = false
   }
 }
+
+const {
+  autoSync,
+  syncingAll,
+  loadSyncStatus,
+  handleSyncAll,
+  handleSyncChapter,
+  handleDeleteScript,
+  handleDeleteChapter,
+  handleDeleteWork
+} = useVideoSyncActions({
+  activeChapterId,
+  chapterDetail,
+  currentChapterTitle,
+  shots,
+  rawMarkdown,
+  isSynced,
+  loadTree,
+  selectChapter
+})
 
 const openPromptDrawer = async () => {
   if (!activeChapterId.value) return
@@ -153,7 +189,7 @@ const openPromptDrawer = async () => {
     promptCharAnchors.value = res.char_anchors || []
     promptMatAnchors.value = res.mat_anchors || []
   } catch (e) {
-    ElMessage.error(e.message || '获取提示词预览失败')
+    ElMessage.error(e.message || '获取分镜指令预览失败')
   } finally {
     promptPreviewLoading.value = false
   }
@@ -162,66 +198,23 @@ const openPromptDrawer = async () => {
 const handleGenerate = async () => {
   if (!activeChapterId.value) return
   if (!hasChapterContent.value) {
-    ElMessage.warning('请先在写作 tab 写完本章正文后再生成分镜提示词')
+    ElMessage.warning('请先补充本章正文后再生成分镜提示词')
     return
   }
 
-  generating.value = true
-  errorMsg.value = ''
-  aborted.value = false
-  streamRawText.value = ''
-  abortController = new AbortController()
-
-  try {
-    const response = await generateVideoPromptStream(
-      {
-        chapter_id: activeChapterId.value,
-        shot_count: shotCount.value,
-        shot_duration: shotDuration.value,
-        video_style: videoStyle.value,
-        temperature: temperature.value,
-        inject_characters: injectCharacters.value,
-        inject_materials: injectMaterials.value,
-        model: selectedModel.value || undefined
-      },
-      abortController.signal
-    )
-
-    if (!response.ok) {
-      let msg = `生成失败（HTTP ${response.status}）`
-      try {
-        const errBody = await response.json()
-        if (errBody?.detail) msg = errBody.detail
-      } catch {
-        // ignore json parse error
-      }
-      throw new Error(msg)
-    }
-
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder('utf-8')
-    let buffer = ''
-
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split('\n')
-      buffer = lines.pop() || ''
-
-      for (const rawLine of lines) {
-        const line = rawLine.trim()
-        if (!line.startsWith('data:')) continue
-        const payload = line.slice(5).trim()
-        if (!payload || payload === '[DONE]') continue
-
-        let evt
-        try {
-          evt = JSON.parse(payload)
-        } catch {
-          continue
-        }
-
+  await runStreamGenerate(
+    {
+      chapter_id: activeChapterId.value,
+      shot_count: shotCount.value,
+      shot_duration: shotDuration.value,
+      video_style: videoStyle.value,
+      temperature: temperature.value,
+      inject_characters: injectCharacters.value,
+      inject_materials: injectMaterials.value,
+      model: selectedModel.value || undefined
+    },
+    {
+      onMeta(evt) {
         if (evt.model) actualUsedModel.value = evt.model
         if (evt.prompt_preview) promptPreviewText.value = evt.prompt_preview
         if (typeof evt.truncated === 'boolean' && chapterDetail.value?.chapter) {
@@ -229,32 +222,22 @@ const handleGenerate = async () => {
           chapterDetail.value.chapter.content_length = evt.content_length || 0
           chapterDetail.value.chapter.included_length = evt.included_length || 10000
         }
-        if (evt.content) streamRawText.value += evt.content
-        if (evt.error) throw new Error(evt.error)
-        if (evt.done && evt.script) {
-          shots.value = evt.script.shots || []
-          rawMarkdown.value = evt.script.raw_markdown || streamRawText.value
+      },
+      onDone(script, syncStatus, raw) {
+        shots.value = script.shots || []
+        rawMarkdown.value = script.raw_markdown || raw
+        isSynced.value = Boolean(script.is_synced || syncStatus?.synced)
+        if (syncStatus?.error) {
+          ElMessage.warning('分镜已生成并保存，但自动同步到本地失败，请在同步设置中检查目录或点立即同步')
+        } else if (syncStatus?.synced) {
+          ElMessage.success(`已生成 ${shots.value.length} 镜分镜提示词，并自动保存到本地文件夹`)
+        } else {
           ElMessage.success(`已生成 ${shots.value.length || shotCount.value} 镜分镜提示词`)
-          loadTree(false)
         }
+        loadTree(false)
       }
     }
-  } catch (e) {
-    if (e.name === 'AbortError') {
-      aborted.value = true
-      ElMessage.info('已停止分镜生成')
-    } else {
-      errorMsg.value = e.message || '模型上游服务异常，请稍后重试或切换模型'
-      ElMessage.error(errorMsg.value)
-    }
-  } finally {
-    generating.value = false
-    abortController = null
-  }
-}
-
-const stopGenerate = () => {
-  if (abortController) abortController.abort()
+  )
 }
 
 const handleSaveShotEdit = async (updatedShot) => {
@@ -274,8 +257,14 @@ const handleSaveShotEdit = async (updatedShot) => {
     if (res?.script) {
       shots.value = res.script.shots || nextShots
       rawMarkdown.value = res.script.raw_markdown || ''
+      isSynced.value = Boolean(res.script.is_synced)
     }
-    ElMessage.success(`已保存「镜头 ${updatedShot.n}」修改`)
+    ElMessage.success(
+      res?.sync_status?.synced
+        ? `已保存「镜头 ${updatedShot.n}」修改并同步到本地`
+        : `已保存「镜头 ${updatedShot.n}」修改`
+    )
+    loadTree(false)
   } catch (e) {
     ElMessage.error(e.message || '保存单镜修改失败')
   } finally {
@@ -283,36 +272,22 @@ const handleSaveShotEdit = async (updatedShot) => {
   }
 }
 
-const copyText = async (text, label) => {
-  if (!text) return
-  try {
-    await navigator.clipboard.writeText(text)
-    ElMessage.success(label || '已复制到剪贴板')
-  } catch {
-    ElMessage.error('复制失败，请检查浏览器剪贴板权限')
-  }
+const handleImported = async (res) => {
+  await loadTree(false)
+  if (res?.chapter?.id) await selectChapter(res.chapter.id)
 }
 
-const exportMarkdown = () => {
-  const text = rawMarkdown.value || streamRawText.value
-  if (!text) return
-  const safeName = `${currentWorkTitle.value || '作品'}-${currentChapterTitle.value || '分镜提示词'}`
-    .replace(/[\\/:*?"<>|]/g, '_')
-  const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `${safeName}.md`
-  a.click()
-  URL.revokeObjectURL(url)
-  ElMessage.success(`已导出 ${safeName}.md`)
+const handleSourceSaved = async () => {
+  await loadTree(false)
+  if (activeChapterId.value) await selectChapter(activeChapterId.value)
 }
 
 onMounted(async () => {
-  await Promise.all([loadModels(), loadTree(true)])
+  await Promise.all([loadModels(), loadSyncStatus(), loadTree(true)])
 })
 
 onActivated(() => {
+  loadSyncStatus()
   loadTree(false)
 })
 </script>
@@ -322,13 +297,13 @@ onActivated(() => {
     <div class="sp-subbar">
       <div class="sp-sb-left">
         <span class="sp-sb-title">🎬 短视频提示词平台</span>
-        <span class="sp-sb-desc">章节正文 → 结构化纯文本分镜提示词（直接喂给可灵 / 即梦 / Sora / Runway）</span>
+        <span class="sp-sb-desc">导入文章或选择章节 → 生成纯文本分镜提示词 → 自动同步到本地文件夹</span>
       </div>
       <div class="sp-sb-badges">
         <span class="sp-pill">纯文本分镜</span>
         <span class="sp-pill">忠实原文不剧透</span>
         <span class="sp-pill">角色/场景一致锚</span>
-        <span class="sp-pill">单镜独立复制</span>
+        <span class="sp-pill">自动同步本地</span>
       </div>
     </div>
 
@@ -337,9 +312,18 @@ onActivated(() => {
         :works="works"
         :active-chapter-id="activeChapterId"
         :loading="treeLoading"
+        :auto-sync="autoSync"
+        :syncing-all="syncingAll"
         @select="selectChapter"
         @refresh="loadTree(false)"
         @go-workspace="router.push('/workspace')"
+        @open-import="importPresetWork = null; importDialogVisible = true"
+        @add-chapter="(w) => { importPresetWork = w; importDialogVisible = true }"
+        @open-sync="syncModalVisible = true"
+        @sync-all="handleSyncAll"
+        @edit-chapter="(c) => { editSourceChapterId = c.id; editSourceVisible = true }"
+        @delete-chapter="handleDeleteChapter"
+        @delete-work="handleDeleteWork"
       />
 
       <main class="sp-main">
@@ -367,6 +351,8 @@ onActivated(() => {
           :active-chapter-id="activeChapterId"
           :detail-loading="detailLoading"
           :has-chapter-content="hasChapterContent"
+          :is-imported-work="isImportedWork"
+          :is-synced="isSynced"
           :chapter-excerpt="currentExcerpt"
           :truncated="isTruncated"
           :content-length="contentLength"
@@ -385,11 +371,14 @@ onActivated(() => {
           :saving-edit="savingEdit"
           @generate="handleGenerate"
           @go-workspace="router.push('/workspace')"
+          @edit-source="editSourceChapterId = activeChapterId; editSourceVisible = true"
           @open-prompt="openPromptDrawer"
           @copy-shot="(txt, n) => copyText(txt, `已复制「镜头 ${n}」提示词`)"
           @copy-all="copyText(rawMarkdown || streamRawText, `已复制全部 ${shots.length} 镜分镜提示词`)"
-          @export-md="exportMarkdown"
+          @export-md="exportMarkdownFile(rawMarkdown || streamRawText, currentWorkTitle, currentChapterTitle)"
           @save-edit="handleSaveShotEdit"
+          @delete-script="handleDeleteScript"
+          @sync-chapter="handleSyncChapter"
         />
       </main>
     </div>
@@ -408,6 +397,25 @@ onActivated(() => {
       :char-anchors="promptCharAnchors"
       :mat-anchors="promptMatAnchors"
       @copy-prompt="(txt) => copyText(txt, '已复制完整分镜指令')"
+    />
+
+    <VideoImportDialog
+      v-model="importDialogVisible"
+      :preset-work="importPresetWork"
+      @imported="handleImported"
+    />
+
+    <VideoEditSourceDialog
+      v-model="editSourceVisible"
+      :chapter-id="editSourceChapterId"
+      @saved="handleSourceSaved"
+    />
+
+    <LocalSyncModal
+      v-model="syncModalVisible"
+      :works="works"
+      mode="video"
+      @synced="(s) => { autoSync = Boolean(s?.auto_sync); loadTree(false); if (activeChapterId) selectChapter(activeChapterId) }"
     />
   </div>
 </template>

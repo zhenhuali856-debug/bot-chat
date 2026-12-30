@@ -1,12 +1,16 @@
+import datetime
 import json
 import os
 import re
 import shutil
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 from app.core.memory import memory_manager
 
 MANIFEST_WORKS_FILE = ".rabbit_works_manifest.json"
 MANIFEST_CHAPTERS_FILE = ".rabbit_sync_manifest.json"
+VIDEO_SYNC_SUBDIR = "短视频分镜"
+MANIFEST_VIDEO_WORKS_FILE = ".rabbit_video_works_manifest.json"
+MANIFEST_VIDEO_CHAPTERS_FILE = ".rabbit_video_sync_manifest.json"
 WINDOWS_RESERVED_NAMES = {
     "CON", "PRN", "AUX", "NUL",
     "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
@@ -294,8 +298,350 @@ class LocalSyncManager:
             if folder_name:
                 self._cleanup_removed_work_dir(os.path.join(root_dir, folder_name))
                 self._write_json_file(works_manifest_path, works_manifest)
+            self.delete_video_work_dir(work_id)
         except Exception as e:
             print(f"[LocalSync] 清理删除作品 {work_id} 同步目录失败: {e}")
+
+    # ============================================================
+    # 短视频分镜提示词 · 本地自动同步与清理（独立子目录 短视频分镜/，P-6/P-7/P-8）
+    # ============================================================
+
+    def _ensure_video_root_dir(self, sync_dir: Optional[str] = None) -> str:
+        root_dir = self._ensure_sync_dir(sync_dir)
+        video_root = os.path.join(root_dir, VIDEO_SYNC_SUBDIR)
+        os.makedirs(video_root, exist_ok=True)
+        return video_root
+
+    @staticmethod
+    def _format_video_script_md(record: Dict[str, Any]) -> str:
+        work_title = record.get("work_title") or "未命名作品"
+        chap_title = record.get("chapter_title") or "未命名章节"
+        updated_ts = record.get("updated_at") or 0
+        time_str = (
+            datetime.datetime.fromtimestamp(updated_ts).strftime("%Y-%m-%d %H:%M")
+            if updated_ts
+            else datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+        )
+        req_shots = int(record.get("requested_shot_count") or record.get("shot_count") or 15)
+        actual_shots = int(record.get("shot_count") or 0)
+        model = record.get("model") or "默认模型"
+        duration = record.get("shot_duration") or "5~8 秒"
+        style = record.get("video_style") or "写实电影感"
+        raw_md = (record.get("raw_markdown") or "").strip()
+
+        header = (
+            f"# 《{work_title}》· {chap_title} · 短视频分镜提示词\n"
+            f"> 生成时间：{time_str} ｜ 设定 {req_shots} 镜（实际 {actual_shots} 镜）"
+            f" ｜ 模型：{model} ｜ 时长：{duration} ｜ 基调：{style}\n\n"
+        )
+        return header + raw_md + "\n"
+
+    def _resolve_video_work_dir(
+        self, video_root: str, work_id: str, work_title: str
+    ) -> str:
+        works_manifest_path = os.path.join(video_root, MANIFEST_VIDEO_WORKS_FILE)
+        works_manifest: Dict[str, str] = self._read_json_file(works_manifest_path, {})
+
+        folder_name = self.sanitize_name(work_title, fallback=f"作品_{work_id[:8]}")
+        for wid, wfolder in works_manifest.items():
+            if wid != work_id and wfolder == folder_name:
+                folder_name = f"{folder_name}_{work_id[:6]}"
+                break
+
+        old_folder = works_manifest.get(work_id)
+        work_dir = os.path.join(video_root, folder_name)
+        if old_folder and old_folder != folder_name:
+            old_dir = os.path.join(video_root, old_folder)
+            if os.path.isdir(old_dir) and not os.path.exists(work_dir):
+                os.rename(old_dir, work_dir)
+
+        os.makedirs(work_dir, exist_ok=True)
+        works_manifest[work_id] = folder_name
+        self._write_json_file(works_manifest_path, works_manifest)
+        return work_dir
+
+    def sync_video_script(
+        self, chapter_id: str, user_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """将单章短视频分镜提示词落盘到 <sync_dir>/短视频分镜/<书名>/<序号>_<章节名>_分镜.md"""
+        record = memory_manager.get_video_script_for_sync(
+            chapter_id=chapter_id, user_id=user_id
+        )
+        if not record:
+            raise ValueError("该章节尚未生成分镜提示词或不存在")
+
+        settings = self.get_sync_settings()
+        root_dir = self._ensure_sync_dir(settings["sync_dir"])
+        video_root = os.path.join(root_dir, VIDEO_SYNC_SUBDIR)
+        os.makedirs(video_root, exist_ok=True)
+
+        work_id = record["work_id"]
+        work_dir = self._resolve_video_work_dir(
+            video_root, work_id, record["work_title"]
+        )
+
+        # 计算章节在作品中的序号
+        chapters = memory_manager.list_chapters(work_id=work_id, user_id=user_id)
+        seq_no = 1
+        for idx, ch in enumerate(chapters, start=1):
+            if ch["id"] == chapter_id:
+                seq_no = idx
+                break
+
+        chap_manifest_path = os.path.join(work_dir, MANIFEST_VIDEO_CHAPTERS_FILE)
+        chap_manifest: Dict[str, str] = self._read_json_file(chap_manifest_path, {})
+
+        safe_title = self.sanitize_name(
+            record["chapter_title"], fallback=f"第{seq_no}章"
+        )
+        filename = f"{seq_no:02d}_{safe_title}_分镜.md"
+        for cid, fname in chap_manifest.items():
+            if cid != chapter_id and fname == filename:
+                filename = f"{seq_no:02d}_{safe_title}_{chapter_id[:6]}_分镜.md"
+                break
+
+        old_filename = chap_manifest.get(chapter_id)
+        file_path = os.path.join(work_dir, filename)
+        with open(file_path, "w", encoding="utf-8") as f:
+            f.write(self._format_video_script_md(record))
+
+        if old_filename and old_filename != filename:
+            old_path = os.path.join(work_dir, old_filename)
+            if os.path.isfile(old_path):
+                try:
+                    os.remove(old_path)
+                except OSError:
+                    pass
+
+        chap_manifest[chapter_id] = filename
+        self._write_json_file(chap_manifest_path, chap_manifest)
+
+        return {
+            "work_id": work_id,
+            "chapter_id": chapter_id,
+            "file_path": file_path,
+            "sync_dir": root_dir,
+            "video_dir": video_root,
+        }
+
+    def sync_video_all(self, user_id: Optional[str] = None) -> Dict[str, Any]:
+        """批量将当前用户所有已生成的分镜脚本同步到 <sync_dir>/短视频分镜/ 并清理孤立文件"""
+        settings = self.get_sync_settings()
+        root_dir = self._ensure_sync_dir(settings["sync_dir"])
+        video_root = os.path.join(root_dir, VIDEO_SYNC_SUBDIR)
+        os.makedirs(video_root, exist_ok=True)
+
+        records = memory_manager.list_all_video_scripts_for_sync(user_id=user_id)
+        active_by_work: Dict[str, Set[str]] = {}
+        files: List[str] = []
+
+        for rec in records:
+            res = self.sync_video_script(rec["chapter_id"], user_id=user_id)
+            files.append(res["file_path"])
+            active_by_work.setdefault(rec["work_id"], set()).add(rec["chapter_id"])
+
+        # 仅清理 manifest 登记过的已失效文件，绝不碰用户手动放进去的文件
+        works_manifest_path = os.path.join(video_root, MANIFEST_VIDEO_WORKS_FILE)
+        works_manifest: Dict[str, str] = self._read_json_file(works_manifest_path, {})
+        for wid, folder_name in list(works_manifest.items()):
+            wdir = os.path.join(video_root, folder_name)
+            if wid not in active_by_work:
+                self._cleanup_video_work_dir_files(wdir)
+                works_manifest.pop(wid, None)
+            elif os.path.isdir(wdir):
+                cpath = os.path.join(wdir, MANIFEST_VIDEO_CHAPTERS_FILE)
+                cman = self._read_json_file(cpath, {})
+                changed = False
+                for cid, fname in list(cman.items()):
+                    if cid not in active_by_work[wid]:
+                        fpath = os.path.join(wdir, fname)
+                        if os.path.isfile(fpath):
+                            try:
+                                os.remove(fpath)
+                            except OSError:
+                                pass
+                        cman.pop(cid, None)
+                        changed = True
+                if changed:
+                    self._write_json_file(cpath, cman)
+        self._write_json_file(works_manifest_path, works_manifest)
+
+        return {
+            "sync_dir": root_dir,
+            "video_dir": video_root,
+            "synced_chapters": len(files),
+            "files": files,
+        }
+
+    def get_synced_video_chapter_ids(self) -> Set[str]:
+        """扫描短视频同步 manifest，返回本地真实存在分镜文件的 chapter_id 集合"""
+        synced: Set[str] = set()
+        try:
+            settings = self.get_sync_settings()
+            root_dir = (settings.get("sync_dir") or "").strip()
+            if not root_dir:
+                return synced
+            video_root = os.path.join(root_dir, VIDEO_SYNC_SUBDIR)
+            if not os.path.isdir(video_root):
+                return synced
+            works_manifest = self._read_json_file(
+                os.path.join(video_root, MANIFEST_VIDEO_WORKS_FILE), {}
+            )
+            for folder_name in works_manifest.values():
+                wdir = os.path.join(video_root, folder_name)
+                if not os.path.isdir(wdir):
+                    continue
+                cman = self._read_json_file(
+                    os.path.join(wdir, MANIFEST_VIDEO_CHAPTERS_FILE), {}
+                )
+                for cid, fname in cman.items():
+                    if os.path.isfile(os.path.join(wdir, fname)):
+                        synced.add(cid)
+        except Exception:
+            pass
+        return synced
+
+    def _cleanup_video_work_dir_files(self, work_dir: str) -> List[str]:
+        """仅删除短视频分镜 manifest 中记录的文件；空目录则顺手移除"""
+        cleaned: List[str] = []
+        if not os.path.isdir(work_dir):
+            return cleaned
+        cpath = os.path.join(work_dir, MANIFEST_VIDEO_CHAPTERS_FILE)
+        cman = self._read_json_file(cpath, {})
+        for fname in cman.values():
+            fpath = os.path.join(work_dir, fname)
+            if os.path.isfile(fpath):
+                try:
+                    os.remove(fpath)
+                    cleaned.append(fpath)
+                except OSError:
+                    pass
+        if os.path.isfile(cpath):
+            try:
+                os.remove(cpath)
+            except OSError:
+                pass
+        try:
+            if not os.listdir(work_dir):
+                os.rmdir(work_dir)
+        except OSError:
+            pass
+        return cleaned
+
+    def delete_video_script_file(self, work_id: str, chapter_id: str) -> List[str]:
+        """清理某章在本地短视频分镜目录中生成的 md 文件"""
+        cleaned: List[str] = []
+        try:
+            settings = self.get_sync_settings()
+            root_dir = (settings.get("sync_dir") or "").strip()
+            if not root_dir:
+                return cleaned
+            video_root = os.path.join(root_dir, VIDEO_SYNC_SUBDIR)
+            wman_path = os.path.join(video_root, MANIFEST_VIDEO_WORKS_FILE)
+            wman: Dict[str, str] = self._read_json_file(wman_path, {})
+            folder_name = wman.get(work_id)
+            if not folder_name:
+                return cleaned
+            wdir = os.path.join(video_root, folder_name)
+            cpath = os.path.join(wdir, MANIFEST_VIDEO_CHAPTERS_FILE)
+            cman: Dict[str, str] = self._read_json_file(cpath, {})
+            fname = cman.pop(chapter_id, None)
+            if fname:
+                fpath = os.path.join(wdir, fname)
+                if os.path.isfile(fpath):
+                    try:
+                        os.remove(fpath)
+                        cleaned.append(fpath)
+                    except OSError:
+                        pass
+                if cman:
+                    self._write_json_file(cpath, cman)
+                else:
+                    if os.path.isfile(cpath):
+                        try:
+                            os.remove(cpath)
+                        except OSError:
+                            pass
+                    try:
+                        if os.path.isdir(wdir) and not os.listdir(wdir):
+                            os.rmdir(wdir)
+                            wman.pop(work_id, None)
+                            self._write_json_file(wman_path, wman)
+                    except OSError:
+                        pass
+        except Exception as e:
+            print(f"[LocalSync] 清理短视频分镜文件失败 {chapter_id}: {e}")
+        return cleaned
+
+    def delete_video_work_dir(self, work_id: str) -> List[str]:
+        """清理某作品在本地短视频分镜目录中的所有系统生成文件"""
+        cleaned: List[str] = []
+        try:
+            settings = self.get_sync_settings()
+            root_dir = (settings.get("sync_dir") or "").strip()
+            if not root_dir:
+                return cleaned
+            video_root = os.path.join(root_dir, VIDEO_SYNC_SUBDIR)
+            wman_path = os.path.join(video_root, MANIFEST_VIDEO_WORKS_FILE)
+            wman: Dict[str, str] = self._read_json_file(wman_path, {})
+            folder_name = wman.pop(work_id, None)
+            if folder_name:
+                cleaned = self._cleanup_video_work_dir_files(
+                    os.path.join(video_root, folder_name)
+                )
+                self._write_json_file(wman_path, wman)
+        except Exception as e:
+            print(f"[LocalSync] 清理短视频作品同步目录失败 {work_id}: {e}")
+        return cleaned
+
+    def auto_sync_video_script_if_enabled(
+        self, chapter_id: str, user_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """若开启自动同步，则将分镜脚本自动写入本地；异常不抛出以免影响主流程"""
+        try:
+            settings = self.get_sync_settings()
+            if not (settings["auto_sync"] and settings["sync_dir"]):
+                return {"synced": False, "auto_sync": False, "file_path": "", "error": ""}
+            res = self.sync_video_script(chapter_id=chapter_id, user_id=user_id)
+            return {
+                "synced": True,
+                "auto_sync": True,
+                "file_path": res["file_path"],
+                "error": "",
+            }
+        except Exception as e:
+            print(f"[LocalSync] 自动同步短视频分镜 {chapter_id} 失败: {e}")
+            return {
+                "synced": False,
+                "auto_sync": True,
+                "file_path": "",
+                "error": str(e),
+            }
+
+    def auto_sync_delete_video_script_if_enabled(
+        self, work_id: str, chapter_id: str
+    ) -> List[str]:
+        """删除分镜/章节时同步清理本地分镜 md（无论是否开自动，只要本地存在追踪文件就清理以免残留）"""
+        return self.delete_video_script_file(work_id, chapter_id)
+
+    def auto_sync_delete_video_work_if_enabled(self, work_id: str) -> List[str]:
+        """删除导入作品时同步清理本地正文与分镜目录中本系统生成的文件"""
+        cleaned = self.delete_video_work_dir(work_id)
+        try:
+            settings = self.get_sync_settings()
+            root_dir = (settings.get("sync_dir") or "").strip()
+            if root_dir:
+                works_manifest_path = os.path.join(root_dir, MANIFEST_WORKS_FILE)
+                works_manifest: Dict[str, str] = self._read_json_file(works_manifest_path, {})
+                folder_name = works_manifest.pop(work_id, None)
+                if folder_name:
+                    wdir = os.path.join(root_dir, folder_name)
+                    self._cleanup_removed_work_dir(wdir)
+                    self._write_json_file(works_manifest_path, works_manifest)
+                    cleaned.append(wdir)
+        except Exception as e:
+            print(f"[LocalSync] 清理导入作品目录 {work_id} 失败: {e}")
+        return cleaned
 
 
 local_sync_manager = LocalSyncManager()

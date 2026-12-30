@@ -22,6 +22,10 @@ const props = defineProps({
   works: {
     type: Array,
     default: () => []
+  },
+  mode: {
+    type: String,
+    default: 'workspace' // 'workspace' | 'video'
   }
 })
 
@@ -122,12 +126,19 @@ const handleSaveAndSyncNow = async () => {
     })
     syncDir.value = saveRes.settings.sync_dir
 
-    const syncRes = await api.runLocalSync()
+    const syncRes =
+      props.mode === 'video'
+        ? await api.syncVideoPrompts()
+        : await api.runLocalSync({ scope: 'all' })
     lastSyncResult.value = syncRes
     emit('synced', saveRes.settings)
-    ElMessage.success(
-      `已同步 ${syncRes.synced_works} 部作品（共 ${syncRes.synced_chapters} 个章节）到本地！`
-    )
+    if (props.mode === 'video') {
+      ElMessage.success(`已同步 ${syncRes.synced_chapters || 0} 篇短视频分镜到本地文件夹！`)
+    } else {
+      ElMessage.success(
+        `已同步 ${syncRes.synced_works} 部作品（共 ${syncRes.synced_chapters} 个章节）到本地！`
+      )
+    }
   } catch (err) {
     ElMessage.error(err.message || '同步到本地失败')
   } finally {
@@ -164,7 +175,9 @@ const handleOpenFolder = async () => {
     <template #header>
       <div class="flex items-center gap-2">
         <el-icon class="text-blue-400"><FolderOpened /></el-icon>
-        <span class="dialog-title-text">作品与章节 · 本地电脑同步设置</span>
+        <span class="dialog-title-text">
+          {{ mode === 'video' ? '短视频分镜 · 本地电脑自动同步设置' : '作品与章节 · 本地电脑同步设置' }}
+        </span>
         <el-tag size="small" :type="autoSync ? 'success' : 'info'" effect="plain">
           {{ autoSync ? '自动实时同步已开启' : '手动同步' }}
         </el-tag>
@@ -219,7 +232,13 @@ const handleOpenFolder = async () => {
         <div class="auto-sync-box">
           <div class="auto-sync-text">
             <span class="field-label">自动实时同步到本地</span>
-            <span class="field-hint">开启后，每次添加、修改、删除章节或作品时自动写入本地文件夹</span>
+            <span class="field-hint">
+              {{
+                mode === 'video'
+                  ? '开启后，导入文章、生成分镜或逐镜编辑保存时，自动写入电脑「短视频分镜」子目录'
+                  : '开启后，每次添加、修改、删除章节或作品时自动写入本地文件夹'
+              }}
+            </span>
           </div>
           <el-switch v-model="autoSync" />
         </div>
@@ -227,8 +246,17 @@ const handleOpenFolder = async () => {
 
       <!-- 3. 本地文件结构预览 -->
       <div class="tree-preview-box">
-        <div class="preview-title">同步目录结构示例</div>
-        <pre class="preview-tree">📁 {{ syncDir || 'C:\\Users\\...\\Documents\\RabbitWorks' }}
+        <div class="preview-title">
+          {{ mode === 'video' ? '同步目录结构示例（书稿正文与分镜分开存放，互不覆盖）' : '同步目录结构示例' }}
+        </div>
+        <pre v-if="mode === 'video'" class="preview-tree">📁 {{ syncDir || 'C:\\Users\\...\\Documents\\RabbitWorks' }}
+├── 📁 {{ previewWorkName }}                  ← 书稿正文
+│   └── 📄 01_第一章.{{ fileFormat }}
+└── 📁 短视频分镜                            ← 分镜提示词专用目录
+    └── 📁 {{ previewWorkName }}
+        ├── 📄 01_第一章_分镜.md
+        └── 📄 02_第二章_分镜.md</pre>
+        <pre v-else class="preview-tree">📁 {{ syncDir || 'C:\\Users\\...\\Documents\\RabbitWorks' }}
 └── 📁 {{ previewWorkName }}
     ├── 📄 00_作品设定与大纲.{{ fileFormat }}
     ├── 📄 01_第一章：....{{ fileFormat }}
@@ -237,7 +265,11 @@ const handleOpenFolder = async () => {
 
       <!-- 4. 同步结果提示 -->
       <div v-if="lastSyncResult" class="sync-result-banner">
-        <span>
+        <span v-if="mode === 'video'">
+          ✅ 同步完成：已写入 <strong>{{ lastSyncResult.synced_chapters || 0 }}</strong> 篇短视频分镜至
+          <code>{{ lastSyncResult.video_dir || lastSyncResult.sync_dir }}</code>
+        </span>
+        <span v-else>
           ✅ 同步完成：已写入 <strong>{{ lastSyncResult.synced_works }}</strong> 部作品、
           <strong>{{ lastSyncResult.synced_chapters }}</strong> 个章节至
           <code>{{ lastSyncResult.sync_dir }}</code>

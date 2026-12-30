@@ -3,7 +3,8 @@ import os
 import subprocess
 import sys
 from typing import Optional
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
+from app.core.auth import get_current_user
 from app.core.sync import local_sync_manager
 from app.models import SyncRunRequest, SyncSettingsRequest
 
@@ -63,13 +64,23 @@ async def browse_local_folder(initial_dir: Optional[str] = Body(default="", embe
 
 
 @router.post("/run")
-async def run_local_sync(req: Optional[SyncRunRequest] = Body(default=None)):
-    """立即将全部作品或指定作品同步到本地电脑目录"""
+async def run_local_sync(
+    req: Optional[SyncRunRequest] = Body(default=None),
+    current_user=Depends(get_current_user),
+):
+    """立即将作品或短视频分镜同步到本地电脑目录（支持 scope=workspace / video / all）"""
     try:
+        scope = (req.scope or "").strip().lower() if req else ""
+        if scope == "video":
+            result = local_sync_manager.sync_video_all(user_id=current_user["id"])
+            return {"success": True, "mode": "video", **result}
         if req and req.work_id:
             result = local_sync_manager.sync_work(req.work_id)
             return {"success": True, "mode": "work", **result}
         result = local_sync_manager.sync_all()
+        if scope == "all":
+            v_res = local_sync_manager.sync_video_all(user_id=current_user["id"])
+            return {"success": True, "mode": "all", **result, "video_sync": v_res}
         return {"success": True, "mode": "all", **result}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

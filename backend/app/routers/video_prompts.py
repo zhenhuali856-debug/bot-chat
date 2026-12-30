@@ -16,6 +16,7 @@ from app.config import (
 from app.core.auth import get_current_user
 from app.core.llm import detect_provider, get_llm_client
 from app.core.memory import memory_manager
+from app.core.sync import local_sync_manager
 from app.core.video_context import parse_shots_from_markdown, shots_to_markdown
 
 router = APIRouter(prefix="/api/video-prompts", tags=["video-prompts"])
@@ -43,6 +44,24 @@ class SaveVideoShotsRequest(BaseModel):
     temperature: float = Field(0.6, ge=0.0, le=1.5)
     inject_characters: bool = True
     inject_materials: bool = True
+
+
+class ImportVideoArticleRequest(BaseModel):
+    book_title: str = Field(..., min_length=1, max_length=80)
+    chapter_title: str = Field(..., min_length=1, max_length=120)
+    content: str = ""
+    work_id: Optional[str] = None
+    source_format: str = "paste"  # paste / md / txt
+
+
+class UpdateVideoSourceRequest(BaseModel):
+    book_title: Optional[str] = None
+    chapter_title: Optional[str] = None
+    content: Optional[str] = None
+
+
+class SyncVideoRequest(BaseModel):
+    chapter_id: Optional[str] = None
 
 
 def _pick_video_model(requested_model: Optional[str]) -> str:
@@ -73,8 +92,11 @@ def _pick_video_model(requested_model: Optional[str]) -> str:
 
 @router.get("/tree")
 async def get_video_work_tree(current_user=Depends(get_current_user)):
-    """获取当前用户的作品/章节只读树（附带每章是否已生成分镜标记）"""
-    works = memory_manager.list_video_work_tree(user_id=current_user["id"])
+    """获取当前用户的双分组作品/章节树（创作台作品 + 导入文章，附带已生成与本地同步标记）"""
+    synced_ids = local_sync_manager.get_synced_video_chapter_ids()
+    works = memory_manager.list_video_work_tree(
+        user_id=current_user["id"], synced_chapter_ids=synced_ids
+    )
     return {"works": works}
 
 
@@ -83,8 +105,11 @@ async def get_video_chapter_detail(
     chapter_id: str, current_user=Depends(get_current_user)
 ):
     """获取指定章节的短视频分镜工作区详情"""
+    synced_ids = local_sync_manager.get_synced_video_chapter_ids()
     detail = memory_manager.get_video_chapter_detail(
-        chapter_id=chapter_id, user_id=current_user["id"]
+        chapter_id=chapter_id,
+        user_id=current_user["id"],
+        synced_chapter_ids=synced_ids,
     )
     if not detail:
         raise HTTPException(status_code=404, detail="章节不存在或无权访问")
@@ -163,7 +188,164 @@ async def save_edited_video_shots(
         inject_materials=req.inject_materials,
         model=detail["script"].get("model") or "",
     )
-    return {"script": saved}
+    sync_status = local_sync_manager.auto_sync_video_script_if_enabled(
+        chapter_id=chapter_id, user_id=uid
+    )
+    saved["is_synced"] = bool(sync_status.get("synced"))
+    return {"script": saved, "sync_status": sync_status}
+
+
+@router.post("/import")
+async def import_video_article(
+    req: ImportVideoArticleRequest, current_user=Depends(get_current_user)
+):
+    """IC-06：导入外部文章（.md / .txt / 粘贴文本）自动创建书名+章节并触发正文同步"""
+    uid = current_user["id"]
+    book_title = (req.book_title or "").strip()
+    chapter_title = (req.chapter_title or "").strip()
+    if not book_title or not chapter_title:
+        raise HTTPException(status_code=400, detail="书名与章节名均不能为空")
+
+    res = memory_manager.import_video_article(
+        user_id=uid,
+        book_title=book_title,
+        chapter_title=chapter_title,
+        content=req.content or "",
+        work_id=req.work_id,
+    )
+    synced = False
+    try:
+        settings = local_sync_manager.get_sync_settings()
+        if settings.get("auto_sync") and settings.get("sync_dir"):
+            local_sync_manager.sync_work(res["work"]["id"])
+            synced = True
+    except Exception as e:
+        print(f"[VideoImport] 自动同步导入正文失败: {e}")
+
+    return {**res, "synced": synced}
+
+
+@router.put("/chapters/{chapter_id}/source")
+async def update_video_source(
+    chapter_id: str,
+    req: UpdateVideoSourceRequest,
+    current_user=Depends(get_current_user),
+):
+    """IC-07：编辑书名、章节名或正文内容，保存后自动迁移同步文件名并更新分镜文件"""
+    uid = current_user["id"]
+    updated = memory_manager.update_video_source(
+        chapter_id=chapter_id,
+        user_id=uid,
+        book_title=req.book_title,
+        chapter_title=req.chapter_title,
+        content=req.content,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="章节不存在或无权访问")
+
+    synced = False
+    try:
+        settings = local_sync_manager.get_sync_settings()
+        if settings.get("auto_sync") and settings.get("sync_dir"):
+            local_sync_manager.sync_work(updated["work"]["id"])
+            if updated["has_script"]:
+                local_sync_manager.sync_video_script(chapter_id=chapter_id, user_id=uid)
+            synced = True
+    except Exception as e:
+        print(f"[VideoEdit] 自动同步修改后的正文/分镜失败: {e}")
+
+    return {
+        "work": updated["work"],
+        "chapter": updated["chapter"],
+        "synced": synced,
+    }
+
+
+@router.delete("/chapters/{chapter_id}/script")
+async def delete_video_script(
+    chapter_id: str, current_user=Depends(get_current_user)
+):
+    """IA-17：仅删除某章的短视频分镜脚本及对应本地分镜 md（保留章节正文）"""
+    uid = current_user["id"]
+    deleted = memory_manager.delete_video_script(chapter_id=chapter_id, user_id=uid)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="该章节尚未生成分镜或无权访问")
+    cleaned = local_sync_manager.auto_sync_delete_video_script_if_enabled(
+        work_id=deleted["work_id"], chapter_id=chapter_id
+    )
+    return {"deleted": True, "cleaned_files": cleaned}
+
+
+@router.delete("/chapters/{chapter_id}")
+async def delete_video_import_chapter(
+    chapter_id: str, current_user=Depends(get_current_user)
+):
+    """IC-08：删除导入文章的章节（级联清理分镜、版本及本地正文/分镜文件；保护创作台原有章节）"""
+    uid = current_user["id"]
+    res = memory_manager.delete_video_import_chapter(chapter_id=chapter_id, user_id=uid)
+    if res["status"] == "not_found":
+        raise HTTPException(status_code=404, detail="章节不存在或无权访问")
+    if res["status"] == "forbidden":
+        raise HTTPException(
+            status_code=403,
+            detail="创作工作台的原有章节受保护，不可在此处删除（可仅删除分镜结果）",
+        )
+
+    cleaned = local_sync_manager.auto_sync_delete_video_script_if_enabled(
+        work_id=res["work_id"], chapter_id=chapter_id
+    )
+    try:
+        settings = local_sync_manager.get_sync_settings()
+        if settings.get("sync_dir"):
+            # 重新同步剩余章节，利用 manifest 安全移除已删章节的本地正文文件
+            local_sync_manager.sync_work(res["work_id"])
+    except Exception:
+        pass
+    return {"deleted": True, "cleaned_files": cleaned}
+
+
+@router.delete("/works/{work_id}")
+async def delete_video_import_work(
+    work_id: str, current_user=Depends(get_current_user)
+):
+    """IC-09：仅允许删除导入文章作品（保护创作台原有作品，连带清理本地系统生成文件）"""
+    uid = current_user["id"]
+    res = memory_manager.delete_video_import_work(work_id=work_id, user_id=uid)
+    if res["status"] == "not_found":
+        raise HTTPException(status_code=404, detail="作品不存在或无权访问")
+    if res["status"] == "forbidden":
+        raise HTTPException(
+            status_code=403,
+            detail="创作工作台的原有作品受保护，不可从短视频页删除",
+        )
+
+    cleaned = local_sync_manager.auto_sync_delete_video_work_if_enabled(work_id=work_id)
+    return {"deleted": True, "cleaned_files": cleaned}
+
+
+@router.post("/sync")
+async def sync_video_prompts(
+    req: Optional[SyncVideoRequest] = None,
+    current_user=Depends(get_current_user),
+):
+    """IC-11：手动同步单章或全部短视频分镜到本地 <sync_dir>/短视频分镜/ 目录"""
+    uid = current_user["id"]
+    try:
+        if req and req.chapter_id:
+            res = local_sync_manager.sync_video_script(
+                chapter_id=req.chapter_id, user_id=uid
+            )
+            return {
+                "synced_chapters": 1,
+                "files": [res["file_path"]],
+                "sync_dir": res["sync_dir"],
+                "video_dir": res["video_dir"],
+            }
+        return local_sync_manager.sync_video_all(user_id=uid)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"同步到本地失败: {e}")
 
 
 @router.post("/stream")
@@ -290,7 +472,12 @@ async def generate_video_prompt_stream(
             except Exception:
                 pass
 
-            yield f"data: {json.dumps({'done': True, 'script': saved_script}, ensure_ascii=False)}\n\n"
+            sync_status = local_sync_manager.auto_sync_video_script_if_enabled(
+                chapter_id=req.chapter_id, user_id=uid
+            )
+            saved_script["is_synced"] = bool(sync_status.get("synced"))
+
+            yield f"data: {json.dumps({'done': True, 'script': saved_script, 'sync_status': sync_status}, ensure_ascii=False)}\n\n"
             yield "data: [DONE]\n\n"
 
         except Exception as e:

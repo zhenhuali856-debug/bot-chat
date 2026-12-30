@@ -154,22 +154,28 @@ def init_database(db_path: str = DB_PATH):
         with conn:
             cursor = conn.cursor()
 
-            # 作品表 (M1 新增)
+            # 作品表 (M1 新增，第3期新增 source 区分 workspace / video_import)
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS works (
-                    id          TEXT PRIMARY KEY,
-                    title       TEXT NOT NULL,
-                    genre       TEXT,
-                    summary     TEXT,
-                    outline     TEXT,
+                    id           TEXT PRIMARY KEY,
+                    title        TEXT NOT NULL,
+                    genre        TEXT,
+                    summary      TEXT,
+                    outline      TEXT,
                     target_words INTEGER DEFAULT 0,
-                    status      TEXT DEFAULT 'draft',
-                    created_at  REAL,
-                    updated_at  REAL
+                    status       TEXT DEFAULT 'draft',
+                    source       TEXT NOT NULL DEFAULT 'workspace',
+                    created_at   REAL,
+                    updated_at   REAL
                 )
                 """
             )
+            work_cols = {r[1] for r in cursor.execute("PRAGMA table_info(works)").fetchall()}
+            if "source" not in work_cols:
+                cursor.execute(
+                    "ALTER TABLE works ADD COLUMN source TEXT NOT NULL DEFAULT 'workspace'"
+                )
 
             # 会话元数据表 (即章节)
             cursor.execute(

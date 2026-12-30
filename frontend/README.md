@@ -56,11 +56,13 @@ frontend/src/
 │   │   ├── RolePromptDrawer.vue  # 实时填充 System Prompt 预览与验收抽屉
 │   │   └── RoleAnchorDrawer.vue  # 认知锚点章节时期切换抽屉
 │   ├── video-prompts/            # 短视频提示词平台专属子组件
-│   │   ├── VideoChapterTree.vue  # 左侧作品/章节只读树与已生成分镜标记
-│   │   ├── VideoParamBar.vue     # 顶部镜头数/视觉基调/模型/一致性锚开关参数条
-│   │   ├── VideoResultStage.vue  # 右侧五态展示舞台（空态/流式/报错/分镜卡片与导出栏）
+│   │   ├── VideoChapterTree.vue  # 左侧双分组树（我的作品/导入文章）、同步状态与编辑删除操作
+│   │   ├── VideoParamBar.vue     # 顶部时长档位/镜头数/单镜时长/视觉基调/创意度参数条
+│   │   ├── VideoResultStage.vue  # 右侧五态展示舞台（空态/超长截断/流式/分镜卡片与导出栏）
 │   │   ├── VideoShotCard.vue     # 可折叠单镜提示词卡片（含逐镜编辑与独立复制）
-│   │   └── VideoPromptDrawer.vue # 实时填充 System Prompt 预览与 AC 验收抽屉
+│   │   ├── VideoPromptDrawer.vue # 实时分镜指令预览与防剧透保障抽屉
+│   │   ├── VideoImportDialog.vue # 导入外部文章（.md/.txt/粘贴）弹窗
+│   │   └── VideoEditSourceDialog.vue # 导入文章书名/章节名/正文编辑弹窗
 │   ├── admin/                    # 后台管理细粒度解耦子组件（按视图内功能区拆解）
 │   │   ├── MonitorStatCards.vue  # 运营监控 4 核心指标概览卡
 │   │   ├── MonitorTrendChart.vue # 运营监控调用与成功双线趋势图（基于 ECharts）
